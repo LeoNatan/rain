@@ -203,6 +203,8 @@ final class RainView: ScreenSaverView {
         let now = CACurrentMediaTime()
         let dt = lastTimestamp == 0 ? 1.0 / 60.0 : now - lastTimestamp
         lastTimestamp = now
+        // the headroom follows the display's brightness (and which display we are on)
+        renderer.edrHeadroom = Float(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
         renderer.render(dt: Float(min(max(dt, 0.0), 0.1)))
     }
 
@@ -245,6 +247,8 @@ final class RainView: ScreenSaverView {
         renderer?.clockEnabled = RainOptions.showClock
         renderer?.heavyRain = RainOptions.heavyRain
         renderer?.stillCamera = RainOptions.stillCamera
+        renderer?.increasedTraffic = RainOptions.increasedTraffic
+        renderer?.increasedPatrol = RainOptions.increasedPatrol
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -264,6 +268,10 @@ final class RainView: ScreenSaverView {
             renderer?.heavyRain = RainOptions.heavyRain
         case RainOptionKey.stillCamera:
             renderer?.stillCamera = RainOptions.stillCamera
+        case RainOptionKey.increasedTraffic:
+            renderer?.increasedTraffic = RainOptions.increasedTraffic
+        case RainOptionKey.increasedPatrol:
+            renderer?.increasedPatrol = RainOptions.increasedPatrol
         case RainOptionKey.scene, RainOptionKey.differentViews:
             // These change which world is built, so the next frame starts a new renderer.
             // (This process's own change arrives here too: the sheet doesn't rebuild anything itself.)
@@ -308,6 +316,12 @@ final class RainView: ScreenSaverView {
         }
         sheet.onHeavyRainChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.heavyRain = on }
+        }
+        sheet.onIncreasedTrafficChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.increasedTraffic = on }
+        }
+        sheet.onIncreasedPatrolChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.increasedPatrol = on }
         }
         sheet.onPowerSavingChange = { _ in
             PowerState.invalidate()          // takes effect on the next frame

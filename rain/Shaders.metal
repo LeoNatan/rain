@@ -20,8 +20,11 @@ struct Uniforms {
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Plovdiv), shape-layer weights: sharp, soft, haze
+    float4 n; // display: EDR headroom (1 = SDR only), -, -, -
 };
+
+bool isTraffic(float kind) { return kind > 5.5 && kind < 6.5; }
 struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
 struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
@@ -360,7 +363,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     // Traffic: the rear-view mirror shows the street behind us. It hangs inside the car,
     // so it stays put on screen; the composite picks this patch up as the mirror's glass.
     float2 gScreen = float2(in.uv.x * aspect, in.uv.y);
-    bool inMirror = kind > 5.5 && mirrorHousing(gScreen, aspect) < 0.006;
+    bool inMirror = isTraffic(kind) && mirrorHousing(gScreen, aspect) < 0.006;
     float3 col;
     if (inMirror) {
         float4 M = trafficMirror(aspect);
@@ -377,8 +380,11 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         col = landingBackground(g, t, U.e);
     } else if (kind < 5.5) {
         col = airportBackground(g, t, U.e);
-    } else {
+    } else if (kind < 6.5) {
         col = trafficStreet(g, aspect * U.e.x, U.e.y, kTrafficFocal, U.e.z, U.d.w * 100.0, U.e.w, 1.0, 2.0 / U.b.y);
+    } else {
+        // Plovdiv: the lens-blurred photograph (linear HDR), its lamps drawn as bokeh on top
+        col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     }
 
     // neon tubes, panels and reflection streaks, out of focus at three radii
@@ -402,15 +408,15 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
             float cover = saturate(shapesSharp.sample(s, in.uv).a);
             col = mix(col, float3(0.002, 0.003, 0.005), cover);
         }
-        if (kind > 4.5) {
+        if (kind > 4.5 && kind < 6.5) {
             // the airframes / car bodies (alpha of the opaque shapes) hide what is behind them
-            col *= 1.0 - saturate(kind > 5.5 ? softA.a : shapesSharp.sample(s, in.uv).a);
+            col *= 1.0 - saturate(isTraffic(kind) ? softA.a : shapesSharp.sample(s, in.uv).a);
         }
         col += layer;
     }
     // the sign hangs just behind the glass: it drifts with the bokeh layer
     float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
-    if (kind > 5.5) {
+    if (isTraffic(kind)) {
         // Traffic: the clock is a display in the rear-view mirror (right half), no parallax
         if (inMirror) col += neonClock(gScreen, U, clock0, clock1, clock2, clock3, s) * 0.8;
     } else {
@@ -440,7 +446,7 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     BokehInstance b = inst[iid];
     float aspect = U.a.x;
     float2 corner = kQuad[vid] * 1.15;
-    bool traffic = U.m.x > 5.5;
+    bool traffic = isTraffic(U.m.x);
     bool inMirror = traffic && b.b.w >= 10.0;               // the mirror hangs in the car: no parallax
     float2 g = b.a.xy + (inMirror ? float2(0.0) : U.f.zw) + corner * b.a.z;   // parallax: lights
     BokehVOut o;
@@ -511,7 +517,7 @@ vertex ShapeVOut shapeVertex(uint vid [[vertex_id]],
     ShapeInstance sh = inst[iid];
     float aspect = U.a.x;
     // drifts with the bokeh layer (Traffic's mirror shapes hang in the car: they don't)
-    float2 off = (U.m.x > 5.5 && sh.d.w > 1.5) ? float2(0.0) : U.f.zw;
+    float2 off = (isTraffic(U.m.x) && sh.d.w > 1.5) ? float2(0.0) : U.f.zw;
     float2 pos, uv;
     if (sh.d.x > 0.5 && sh.d.x < 1.5) {        // tube: a capsule around p0→p1
         float2 p0 = sh.a.xy, p1 = sh.a.zw;
@@ -583,13 +589,13 @@ fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[
     float t = U.a.y;
     if (kind > 2.5 && kind < 3.5) return facadeColor(in, t);
     if (kind > 4.5) {                          // solid: an airframe, a car body, opaque
-        if (U.m.x > 5.5) {                     // Traffic: the mirror's cars stay in the mirror, the rest outside it
+        if (isTraffic(U.m.x)) {                // Traffic: the mirror's cars stay in the mirror, the rest outside it
             if (in.info.w > 1.5 ? mirrorGlass(in.g, U.a.x) > 0.004 : mirrorHousing(in.g, U.a.x) < 0.0) discard_fragment();
         }
         return float4(in.color.rgb * in.color.a, 1.0);
     }
     // in the Airport scene everything else glows on top of the airframes without hiding the scene
-    float coverage = U.m.x > 4.5 ? 0.0 : 1.0;
+    float coverage = (U.m.x > 4.5 && U.m.x < 6.5) ? 0.0 : 1.0;
     if (kind > 3.5) {                          // soft glare: landing lights in the rain
         float2 d = (in.uv - 0.5) * 2.0;
         return float4(in.color.rgb * in.color.a * exp(-dot(d, d) * 3.0), coverage);
@@ -759,7 +765,8 @@ Bead microDrop(float2 g, float scale, float seed, float aspect, float wetMode,
     float exists = step(hash12(id * 1.37 + seed + 3.3), presence * 0.8);
     float2 d = (f - c) / rad;
     float l = length(d);
-    float aa = fwidth(l) + 1e-4;
+    // l jumps at cell borders: unclamped, fwidth there would smear a bead tint along every border (a faint grid)
+    float aa = min(fwidth(l), 0.25) + 1e-4;
     Bead b;
     b.mask = (1.0 - smoothstep(1.0 - aa, 1.0 + aa, l)) * exists;
     b.n = d * 0.85;
@@ -951,10 +958,19 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     dropCol += lower * blurCol * 0.7;                                // back-light gathered at the lower edge
 
     float3 col = mix(glass, dropCol, dropMask);
-    if (U.m.x > 5.5) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
+    if (isTraffic(U.m.x)) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
 
     // ── camera
-    col = aces(col * 1.1);
+    float3 x = col * 1.1;
+    col = aces(x);
+    float headroom = U.n.x;
+    if (headroom > 1.001) {
+        // HDR display: unchanged up to SDR white, then a soft shoulder up to the headroom,
+        // so lamps and headlights shine above the paper-white of the scene (hue kept)
+        float peak = max(x.r, max(x.g, x.b));
+        float over = 1.0 - exp(-max(peak - 1.0, 0.0) * 0.3);
+        col += (headroom - 1.0) * over * (x / max(peak, 1e-4));
+    }
     float2 vc = (uv - 0.5) * float2(aspect, 1.0) / max(aspect, 1.0);
     col *= 1.0 - smoothstep(0.25, 0.85, length(vc)) * 0.45;
     float grain = hash12(in.position.xy + fract(t * 7.13) * 1000.0) - 0.5;

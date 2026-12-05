@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/1ae42c4f-cede-4613-9cfa-1e23ab27f5ca
 
 https://github.com/user-attachments/assets/eb79b99e-a0ff-4397-a4ec-4d112a5f673c
 
-## Seven nights to choose from
+## Eight nights to choose from
 
 Pick a scene in **Options…**. The glass, the drops, the condensation, the rain falling outside and the neon clock are the same in all of them. Only the world behind the pane changes. Scene names are translated into your language, apart from Tokyo, which is Tokyo everywhere.
 
@@ -82,6 +82,17 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 - Inside the car, the top of the steering wheel sits at the bottom left, and the rear-view mirror shows the street behind you: the queues' headlights, the street lamps and the cars that have just passed, all moving as you move.
 - The airframes are solid, so they hide whatever lights are behind them. Each run picks a new viewpoint, new aircraft and liveries, a new layout of masts and vehicles and new clouds.
 
+### Plovdiv.
+Dusk over Plovdiv from a wooded hillside, with Bunardzhik hill and its monument in the middle.
+
+- The only scene made from a photograph: the city is a real view, thrown out of focus, and its lamps are bokeh discs exactly where an out-of-focus shot of the same view shows them, a row of orange lamps along the path up the hill, warm and cool lights across the town.
+- Heatmaps painted over the photo say what lives: a few lamps flicker now and then, a car comes along the streets every so often, the highway on the plain carries heavy traffic, and the traffic lights on the boulevard run red, red and amber, green, amber.
+- Traffic keeps to the right: cars coming towards you (headlights) drive on the left of the road, cars going away (tail lights) on the right. They keep their distance, brake for the car ahead (their brake lights come on), wait at red, and stop at amber when they still can.
+- Now and then a police car passes with its blue lights flashing, often on the highway and once in a while on patrol in the city. On an HDR display the strobes flash far above everything else.
+- For testing, **Increased traffic** and **Increased patrol** in Options (available when Plovdiv is selected) fill the roads and bring the police round far more often.
+- On an HDR display the lamps and headlights shine above the paper-white of the scene.
+- The camera never drifts here: the view stays put, as from a window you are standing at.
+
 ## What you'll see
 
 **Water that behaves like water.** Rain lands on the glass as tiny beads that grow and merge. Once a drop gets heavy enough it breaks loose and slides down in fits and starts, catching on the glass, drifting sideways and swallowing every drop in its path. Each drop is a tiny lens that shows an upside-down view of the night behind it.
@@ -116,7 +127,7 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
-4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport or Traffic) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
+4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or Plovdiv) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
@@ -137,7 +148,7 @@ Differences from an Xcode build:
 
 ## Your own street
 
-By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural.
+By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural; Plovdiv always shows its own photograph.
 
 ## How it works
 
@@ -171,6 +182,8 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `LandingWorld.swift` | Landing |
 | `AirportWorld.swift` | Airport |
 | `TrafficWorld.swift` | Traffic: the lanes' stop-and-go, and the view in the rear-view mirror |
+| `PlovdivWorld.swift` | Plovdiv: the photo's lamps and their behaviour, cars along the streets |
+| `PlovdivData.swift`, `Plovdiv.bgh` | Plovdiv's lamps and its blurred HDR photograph, generated by `tools/plovdiv` |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `PowerState.swift` | Battery, Low Power Mode and weak-GPU detection for energy saving |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |

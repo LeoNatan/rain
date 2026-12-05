@@ -13,9 +13,9 @@ import Foundation
 import simd
 
 enum RainScene: String, CaseIterable {
-    case street, river, tokyo, towers, landing, airport, traffic
+    case street, river, tokyo, towers, landing, airport, traffic, plovdiv
 
-    /// Localised name; "Tokyo" is the same in every language.
+    /// Localised name; "Tokyo" and "Plovdiv" are the same in every language.
     var title: String {
         switch self {
         case .street: return RainStrings.street
@@ -25,6 +25,7 @@ enum RainScene: String, CaseIterable {
         case .landing: return RainStrings.landing
         case .airport: return RainStrings.airport
         case .traffic: return RainStrings.traffic
+        case .plovdiv: return "Plovdiv"
         }
     }
 
@@ -42,8 +43,15 @@ enum RainScene: String, CaseIterable {
         case .landing: return SIMD4(4, 0.30, 0.70, 0.30)
         case .airport: return SIMD4(5, 0.80, 0.25, 0.05)
         case .traffic: return SIMD4(6, 0.25, 0.70, 0.30)
+        case .plovdiv: return SIMD4(7, 0.30, 0.65, 0.25)
         }
     }
+
+    /// Highlights above SDR white on displays that can show them (a photograph with real lamps in it).
+    var usesHDR: Bool { self == .plovdiv }
+
+    /// The camera never drifts, whatever "Still camera" says.
+    var staticCamera: Bool { self == .plovdiv }
 }
 
 /// Layout must match `ShapeInstance` in Shaders.metal.

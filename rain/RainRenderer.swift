@@ -30,7 +30,8 @@ struct RainUniforms {
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Plovdiv), shape-layer weights: sharp, soft, haze
+    var n: SIMD4<Float> // display: EDR headroom (1 = SDR only), -, -, -
 }
 
 struct GPUDrop {
@@ -115,9 +116,13 @@ final class RainRenderer {
     /// Neon clock in the top-right corner (off by default, see RainOptions).
     var clockEnabled = false
 
+    /// How far above SDR white the display can show right now (1 = SDR only); set every frame by the view.
+    /// Used only by scenes with `usesHDR`.
+    var edrHeadroom: Float = 1
+
     /// No camera drift (off by default, see RainOptions): the parallax layers settle back to rest.
     var stillCamera = false {
-        didSet { if time == 0 { drift = stillCamera ? 0 : 1 } }   // set before the first frame: start at rest
+        didSet { if time == 0 { drift = stillCamera || scene.staticCamera ? 0 : 1 } }   // set before the first frame: start at rest
     }
 
     /// Heavier rain: more drops landing on the glass, a denser curtain of rain
@@ -126,16 +131,39 @@ final class RainRenderer {
         didSet { simulation.rainIntensity = heavyRain ? 2.0 : 1.0 }
     }
 
+    /// Plovdiv, for testing: many more cars (off by default, see RainOptions).
+    var increasedTraffic = false {
+        didSet { (world as? PlovdivWorld)?.increasedTraffic = increasedTraffic }
+    }
+
+    /// Plovdiv, for testing: police far more often (off by default, see RainOptions).
+    var increasedPatrol = false {
+        didSet { (world as? PlovdivWorld)?.increasedPatrol = increasedPatrol }
+    }
+
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
     private static let streetShift: Float = 0.006   // far street (uv)
     private static let bokehShift: Float = 0.016    // out-of-focus lights
     private static let glassShift: Float = 0.030    // the pane with its drops (nearest)
+
+    /// The far-street (photo) layer is zoomed just enough that its edges never come into view.
+    static let photoLayerZoom: Float = 1 + 2.2 * streetShift
 
     /// `worldSeed`: shared by all displays of one activation, so they show the same scene.
     init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, scene: RainScene, worldSeed: UInt64? = nil) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         layer.device = device
+        // HDR scenes render into an extended-range float layer; the others keep the 8-bit sRGB one
+        if scene.usesHDR {
+            layer.pixelFormat = .rgba16Float
+            layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            layer.wantsExtendedDynamicRangeContent = true
+        } else {
+            layer.pixelFormat = .bgra8Unorm_srgb
+            layer.colorspace = nil
+            layer.wantsExtendedDynamicRangeContent = false
+        }
 
         guard let library = Self.shaderLibrary(device: device, bundle: bundle) else { return nil }
 
@@ -175,9 +203,14 @@ final class RainRenderer {
             sbs.append(sb)
         }
 
-        // own photos replace the procedural street only
+        // the Street scene takes your own photos (if any); Plovdiv has its own, in HDR
         let seed64 = worldSeed ?? (UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1)
-        let loaded = scene == .street ? Self.loadPhoto(device: device, bundle: bundle, seed: seed64) : nil
+        let loaded: MTLTexture?
+        switch scene {
+        case .street:  loaded = Self.loadPhoto(device: device, bundle: bundle, seed: seed64)
+        case .plovdiv: loaded = Self.loadHDRPhoto(device: device, bundle: bundle, name: "Plovdiv")
+        default:       loaded = nil
+        }
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
               let blankTexture = Self.placeholderTexture(device: device) else { return nil }
 
@@ -215,12 +248,14 @@ final class RainRenderer {
         case .landing: self.world = LandingWorld(seed: seed64 &* 2_654_435_761)
         case .airport: self.world = AirportWorld(seed: seed64 &* 2_654_435_761)
         case .traffic: self.world = TrafficWorld(seed: seed64 &* 2_654_435_761)
+        case .plovdiv: self.world = PlovdivWorld(seed: seed64 &* 2_654_435_761)
         }
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)
         self.cameraPhase = SIMD4(phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283),
                                  phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283))
         if scene == .traffic { simulation.incline = Self.windscreenIncline }   // a raked windscreen
+        if scene.staticCamera { drift = 0 }
     }
 
     deinit {
@@ -267,21 +302,28 @@ final class RainRenderer {
         var u = RainUniforms(
             a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
-            c: SIMD4(photoAspect, hasPhoto ? 1 : 0, 0.8, 0.11),
+            c: SIMD4(photoAspect, hasPhoto ? 1 : 0, scene == .plovdiv ? PlovdivWorld.exposure : 0.8, 0.11),
             d: SIMD4(16.0, 7.0, 1.0, seed),
             e: world.sceneParams,
             f: .zero,
             k: .zero,
             g: .zero,
             h: .zero,
-            m: scene.shaderParams)
+            m: scene.shaderParams,
+            n: SIMD4(scene.usesHDR ? max(edrHeadroom, 1) : 1, 0, 0, 0))
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
         let lights = -cam * Self.bokehShift
         let pane = -cam * Self.glassShift
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
+        if scene == .plovdiv {
+            // its lights are lamps in the photo: they move with the photo layer, not on their own
+            let photo = -street * Self.photoLayerZoom
+            u.f.z = photo.x * aspect
+            u.f.w = photo.y
+        }
         // Each layer is zoomed just enough that its edges never come into view
-        u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, 1 + 2.2 * Self.streetShift)
+        u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, Self.photoLayerZoom)
         needsFogInit = false
         let uSize = MemoryLayout<RainUniforms>.stride
 
@@ -419,7 +461,7 @@ final class RainRenderer {
     /// Smooth, never-repeating drift in −1…1, like a camera held by a calm hand.
     private func cameraPosition() -> SIMD2<Float> {
         // easing the drift in and out, so switching the option never makes the picture jump
-        drift += ((stillCamera ? 0 : 1) - drift) * min(1, lastDt * 1.5)
+        drift += ((stillCamera || scene.staticCamera ? 0 : 1) - drift) * min(1, lastDt * 1.5)
         let t = time
         let p = cameraPhase
         let x = 0.6 * sin(t * 0.31 + p.x) + 0.4 * sin(t * 0.19 + p.y)
@@ -567,6 +609,33 @@ final class RainRenderer {
             }
         }
         return nil
+    }
+
+    /// A linear HDR photo shipped as `<name>.bgh`: "RGBH", width and height (UInt32, little endian),
+    /// then LZFSE-compressed RGBA half floats (1 = SDR white), top row first.
+    private static func loadHDRPhoto(device: MTLDevice, bundle: Bundle, name: String) -> MTLTexture? {
+        guard let url = bundle.url(forResource: name, withExtension: "bgh"),
+              let file = try? Data(contentsOf: url, options: .mappedIfSafe), file.count > 12,
+              file.prefix(4) == Data("RGBH".utf8) else {
+            NSLog("RainGlass: cannot read \(name).bgh")
+            return nil
+        }
+        let w = Int(file[4..<8].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian })
+        let h = Int(file[8..<12].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian })
+        let rowBytes = w * 8
+        guard w > 0, h > 0,
+              let pixels = try? (file.dropFirst(12) as NSData).decompressed(using: .lzfse) as Data,
+              pixels.count == rowBytes * h else {
+            NSLog("RainGlass: \(name).bgh is damaged")
+            return nil
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+        d.usage = .shaderRead
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        pixels.withUnsafeBytes { raw in
+            t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: rowBytes)
+        }
+        return t
     }
 
     private static func placeholderTexture(device: MTLDevice) -> MTLTexture? {

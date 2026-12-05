@@ -22,6 +22,8 @@ enum RainOptionKey {
     static let differentViews = "DifferentViews"
     static let powerSaving = "PowerSaving"
     static let stillCamera = "StillCamera"
+    static let increasedTraffic = "IncreasedTraffic"
+    static let increasedPatrol = "IncreasedPatrol"
 }
 
 /// System Settings may host the options sheet in a different `legacyScreenSaver`
@@ -31,7 +33,8 @@ enum RainOptionKey {
 enum RainOptionNotification {
     static let prefix = "com.mariuszostrowski.Rain.options."
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
-                       RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera]
+                       RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
+                       RainOptionKey.increasedTraffic, RainOptionKey.increasedPatrol]
     static func name(for key: String) -> String { prefix + key }
 }
 
@@ -42,12 +45,15 @@ enum RainOptions {
     private static let differentViewsKey = RainOptionKey.differentViews
     private static let powerSavingKey = RainOptionKey.powerSaving
     private static let stillCameraKey = RainOptionKey.stillCamera
+    private static let increasedTrafficKey = RainOptionKey.increasedTraffic
+    private static let increasedPatrolKey = RainOptionKey.increasedPatrol
 
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
         d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
-                                differentViewsKey: false, powerSavingKey: true, stillCameraKey: false])
+                                differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
+                                increasedTrafficKey: false, increasedPatrolKey: false])
         return d
     }
 
@@ -112,6 +118,28 @@ enum RainOptions {
             d.set(newValue, forKey: stillCameraKey)
             d.synchronize()
             broadcast(stillCameraKey)
+        }
+    }
+
+    /// Plovdiv, for testing: many more cars on the streets and the highway (off by default).
+    static var increasedTraffic: Bool {
+        get { defaults?.bool(forKey: increasedTrafficKey) ?? false }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: increasedTrafficKey)
+            d.synchronize()
+            broadcast(increasedTrafficKey)
+        }
+    }
+
+    /// Plovdiv, for testing: police far more often, on the highway and in the city (off by default).
+    static var increasedPatrol: Bool {
+        get { defaults?.bool(forKey: increasedPatrolKey) ?? false }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: increasedPatrolKey)
+            d.synchronize()
+            broadcast(increasedPatrolKey)
         }
     }
 
@@ -284,6 +312,10 @@ enum RainStrings {
     static var differentViews: String { entry.4 }
     static var powerSaving: String { entry.5 }
     static var stillCamera: String { entry.6 }
+
+    // Plovdiv's testing switches: English only
+    static let increasedTraffic = "Increased traffic"
+    static let increasedPatrol = "Increased patrol"
 }
 
 /// Diagnostics: `log stream --predicate 'subsystem == "com.mariuszostrowski.Rain"' --level debug`
@@ -299,11 +331,16 @@ final class RainOptionsSheet: NSObject {
     private let viewsToggle = NSSwitch()
     private let powerToggle = NSSwitch()
     private let stillToggle = NSSwitch()
+    private let trafficToggle = NSSwitch()
+    private let patrolToggle = NSSwitch()
+    private var plovdivLabels: [NSTextField] = []
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
     var onClockChange: (Bool) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
     var onPowerSavingChange: (Bool) -> Void = { _ in }
     var onStillCameraChange: (Bool) -> Void = { _ in }
+    var onIncreasedTrafficChange: (Bool) -> Void = { _ in }
+    var onIncreasedPatrolChange: (Bool) -> Void = { _ in }
 
     /// A new sheet is made for every request (see `RainView.configureSheet`); the window is
     /// never released on close, so the host can't end up holding a dead one.
@@ -352,6 +389,16 @@ final class RainOptionsSheet: NSObject {
         stillToggle.target = self
         stillToggle.action = #selector(stillToggled(_:))
         let stillRow = row(RainStrings.stillCamera, stillToggle)
+        trafficToggle.state = RainOptions.increasedTraffic ? .on : .off
+        trafficToggle.target = self
+        trafficToggle.action = #selector(trafficToggled(_:))
+        let trafficRow = row(RainStrings.increasedTraffic, trafficToggle)
+        patrolToggle.state = RainOptions.increasedPatrol ? .on : .off
+        patrolToggle.target = self
+        patrolToggle.action = #selector(patrolToggled(_:))
+        let patrolRow = row(RainStrings.increasedPatrol, patrolToggle)
+        plovdivLabels = [trafficRow, patrolRow].compactMap { $0.views.first as? NSTextField }
+        updatePlovdivRows()
 
         let done = NSButton(title: RainStrings.done, target: self, action: #selector(close(_:)))
         done.bezelStyle = .push
@@ -375,7 +422,8 @@ final class RainOptionsSheet: NSObject {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stack = NSStackView(views: [title, link, separator, sceneRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
+        let stack = NSStackView(views: [title, link, separator, sceneRow, trafficRow, patrolRow,
+                                        viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -384,7 +432,7 @@ final class RainOptionsSheet: NSObject {
         stack.setCustomSpacing(16, after: separator)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
+        for v in [separator, sceneRow, trafficRow, patrolRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -418,7 +466,30 @@ final class RainOptionsSheet: NSObject {
         viewsToggle.state = RainOptions.differentViews ? .on : .off
         powerToggle.state = RainOptions.powerSaving ? .on : .off
         stillToggle.state = RainOptions.stillCamera ? .on : .off
+        trafficToggle.state = RainOptions.increasedTraffic ? .on : .off
+        patrolToggle.state = RainOptions.increasedPatrol ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
+        updatePlovdivRows()
+    }
+
+    /// Plovdiv's testing switches mean nothing in the other scenes.
+    private func updatePlovdivRows() {
+        let on = RainOptions.scene == .plovdiv
+        trafficToggle.isEnabled = on
+        patrolToggle.isEnabled = on
+        for label in plovdivLabels { label.textColor = on ? .labelColor : .disabledControlTextColor }
+    }
+
+    @objc private func trafficToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.increasedTraffic = on
+        onIncreasedTrafficChange(on)
+    }
+
+    @objc private func patrolToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.increasedPatrol = on
+        onIncreasedPatrolChange(on)
     }
 
     @objc private func heavyToggled(_ sender: NSSwitch) {
@@ -454,6 +525,7 @@ final class RainOptionsSheet: NSObject {
         let i = max(0, sender.indexOfSelectedItem)
         let scene = RainScene.allCases[min(i, RainScene.allCases.count - 1)]
         RainOptions.scene = scene
+        updatePlovdivRows()
     }
 
     @objc private func close(_ sender: Any?) {
