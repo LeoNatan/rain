@@ -29,6 +29,8 @@ rm build/Rain-arm64 build/Rain-x86_64
 cp rain/Shaders.metal rain/thumbnail.png rain/thumbnail@2x.png "$OUT/Resources/"
 # The photo scenes' blurred HDR photographs.
 for f in rain/*.bgh(N); do cp "$f" "$OUT/Resources/"; done
+# The sound of the rain.
+for f in rain/*.m4a(N); do cp "$f" "$OUT/Resources/"; done
 # Optional custom street photos (see "Your own street" in README.md).
 for f in rain/background*.{jpg,jpeg,heic,png}(N); do cp "$f" "$OUT/Resources/"; done
 

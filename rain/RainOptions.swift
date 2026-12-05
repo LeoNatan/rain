@@ -24,6 +24,7 @@ enum RainOptionKey {
     static let stillCamera = "StillCamera"
     static let increasedTraffic = "IncreasedTraffic"
     static let increasedPatrol = "IncreasedPatrol"
+    static let sound = "Sound"
 }
 
 /// System Settings may host the options sheet in a different `legacyScreenSaver`
@@ -34,7 +35,7 @@ enum RainOptionNotification {
     static let prefix = "com.mariuszostrowski.Rain.options."
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
                        RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
-                       RainOptionKey.increasedTraffic, RainOptionKey.increasedPatrol]
+                       RainOptionKey.increasedTraffic, RainOptionKey.increasedPatrol, RainOptionKey.sound]
     static func name(for key: String) -> String { prefix + key }
 }
 
@@ -47,13 +48,14 @@ enum RainOptions {
     private static let stillCameraKey = RainOptionKey.stillCamera
     private static let increasedTrafficKey = RainOptionKey.increasedTraffic
     private static let increasedPatrolKey = RainOptionKey.increasedPatrol
+    private static let soundKey = RainOptionKey.sound
 
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
         d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
                                 differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
-                                increasedTrafficKey: false, increasedPatrolKey: false])
+                                increasedTrafficKey: false, increasedPatrolKey: false, soundKey: true])
         return d
     }
 
@@ -85,6 +87,17 @@ enum RainOptions {
             d.set(newValue, forKey: heavyRainKey)
             d.synchronize()
             broadcast(heavyRainKey)
+        }
+    }
+
+    /// The rain is heard while the screen saver runs (on by default).
+    static var sound: Bool {
+        get { defaults?.bool(forKey: soundKey) ?? true }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: soundKey)
+            d.synchronize()
+            broadcast(soundKey)
         }
     }
 
@@ -281,6 +294,60 @@ enum RainStrings {
         "zh-Hant": ("街道", "河流", "摩天大樓", "降落", "機場", "塞車"),
     ]
 
+    /// [language: "Sound"] — every language macOS can be set to.
+    private static let soundNames: [String: String] = [
+        "ar": "الصوت",
+        "bg": "Звук",
+        "bn": "শব্দ",
+        "ca": "So",
+        "cs": "Zvuk",
+        "da": "Lyd",
+        "de": "Ton",
+        "el": "Ήχος",
+        "en": "Sound",
+        "es": "Sonido",
+        "et": "Heli",
+        "fi": "Ääni",
+        "fr": "Son",
+        "gu": "ધ્વનિ",
+        "he": "צליל",
+        "hi": "ध्वनि",
+        "hr": "Zvuk",
+        "hu": "Hang",
+        "id": "Suara",
+        "it": "Suono",
+        "ja": "サウンド",
+        "kk": "Дыбыс",
+        "kn": "ಧ್ವನಿ",
+        "ko": "사운드",
+        "lt": "Garsas",
+        "lv": "Skaņa",
+        "ml": "ശബ്ദം",
+        "mr": "ध्वनी",
+        "ms": "Bunyi",
+        "nb": "Lyd",
+        "nl": "Geluid",
+        "or": "ଧ୍ୱନି",
+        "pa": "ਧੁਨੀ",
+        "pl": "Dźwięk",
+        "pt": "Som",
+        "ro": "Sunet",
+        "ru": "Звук",
+        "sk": "Zvuk",
+        "sl": "Zvok",
+        "sr": "Звук",
+        "sv": "Ljud",
+        "ta": "ஒலி",
+        "te": "ధ్వని",
+        "th": "เสียง",
+        "tr": "Ses",
+        "uk": "Звук",
+        "ur": "آواز",
+        "vi": "Âm thanh",
+        "zh-Hans": "声音",
+        "zh-Hant": "聲音",
+    ]
+
     /// The best match for the user's languages (Chinese script by region, Norwegian → Bokmål).
     private static func lookup<T>(_ t: [String: T]) -> T {
         for id in Locale.preferredLanguages {
@@ -312,6 +379,7 @@ enum RainStrings {
     static var differentViews: String { entry.4 }
     static var powerSaving: String { entry.5 }
     static var stillCamera: String { entry.6 }
+    static var sound: String { lookup(soundNames) }
 
     // the photo scenes' testing switches: English only
     static let increasedTraffic = "Increased traffic"
@@ -328,6 +396,7 @@ final class RainOptionsSheet: NSObject {
     let window: NSWindow
     private let toggle = NSSwitch()
     private let heavyToggle = NSSwitch()
+    private let soundToggle = NSSwitch()
     private let viewsToggle = NSSwitch()
     private let powerToggle = NSSwitch()
     private let stillToggle = NSSwitch()
@@ -337,6 +406,7 @@ final class RainOptionsSheet: NSObject {
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
     var onClockChange: (Bool) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
+    var onSoundChange: (Bool) -> Void = { _ in }
     var onPowerSavingChange: (Bool) -> Void = { _ in }
     var onStillCameraChange: (Bool) -> Void = { _ in }
     var onIncreasedTrafficChange: (Bool) -> Void = { _ in }
@@ -377,6 +447,10 @@ final class RainOptionsSheet: NSObject {
         heavyToggle.target = self
         heavyToggle.action = #selector(heavyToggled(_:))
         let heavyRow = row(RainStrings.heavyRain, heavyToggle)
+        soundToggle.state = RainOptions.sound ? .on : .off
+        soundToggle.target = self
+        soundToggle.action = #selector(soundToggled(_:))
+        let soundRow = row(RainStrings.sound, soundToggle)
         viewsToggle.state = RainOptions.differentViews ? .on : .off
         viewsToggle.target = self
         viewsToggle.action = #selector(viewsToggled(_:))
@@ -423,7 +497,7 @@ final class RainOptionsSheet: NSObject {
         separator.boxType = .separator
 
         let stack = NSStackView(views: [title, link, separator, sceneRow, trafficRow, patrolRow,
-                                        viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
+                                        viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -432,7 +506,7 @@ final class RainOptionsSheet: NSObject {
         stack.setCustomSpacing(16, after: separator)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, trafficRow, patrolRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
+        for v in [separator, sceneRow, trafficRow, patrolRow, viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -463,6 +537,7 @@ final class RainOptionsSheet: NSObject {
         RainOptions.refresh()
         toggle.state = RainOptions.showClock ? .on : .off
         heavyToggle.state = RainOptions.heavyRain ? .on : .off
+        soundToggle.state = RainOptions.sound ? .on : .off
         viewsToggle.state = RainOptions.differentViews ? .on : .off
         powerToggle.state = RainOptions.powerSaving ? .on : .off
         stillToggle.state = RainOptions.stillCamera ? .on : .off
@@ -496,6 +571,12 @@ final class RainOptionsSheet: NSObject {
         let on = sender.state == .on
         RainOptions.heavyRain = on
         onHeavyRainChange(on)
+    }
+
+    @objc private func soundToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.sound = on
+        onSoundChange(on)
     }
 
     @objc private func powerToggled(_ sender: NSSwitch) {

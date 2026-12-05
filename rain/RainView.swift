@@ -59,6 +59,9 @@ final class RainView: ScreenSaverView {
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
     private var optionNotificationTokens: [Int32] = []
+    private var startedAt: CFTimeInterval = -1_000
+    /// Tells the views apart in the log.
+    private var logID: String { String(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xFFFFF, radix: 16) }
 
     /// Saving energy (on battery / Low Power Mode, with the option on): 30 fps, 75 % resolution.
     private var economy = false
@@ -162,23 +165,31 @@ final class RainView: ScreenSaverView {
     override func startAnimation() {
         super.startAnimation()
         // A fresh run makes an older instance stale only on the same display —
-        // with several displays, each one has its own live instance.
+        // with several displays, each one has its own live instance. Not one from this
+        // same activation: a preview from System Settings (it locks the screen) can get two
+        // windows on one display a moment apart, and the host may show either of them.
+        let now = CACurrentMediaTime()
         if !isPreview, let mine = displayID {
             for view in Self.instances.allObjects
-            where view !== self && !view.isPreview && view.displayID == mine {
+            where view !== self && !view.isPreview && view.displayID == mine && now - view.startedAt > 3 {
+                rainLog.info("view \(view.logID, privacy: .public): stale, a newer view started on display \(mine, privacy: .public)")
                 view.shutDown()
             }
         }
+        rainLog.info("view \(self.logID, privacy: .public): start (preview \(self.isPreview, privacy: .public), display \(self.displayID.map(String.init) ?? "none", privacy: .public), \(Int(self.bounds.width), privacy: .public)×\(Int(self.bounds.height), privacy: .public), window \(self.window?.windowNumber ?? -1, privacy: .public) level \(self.window?.level.rawValue ?? -1, privacy: .public))")
         halted = false
+        startedAt = now
         lastTimestamp = 0
         runSeed = isPreview ? UInt64.random(in: 1...UInt64.max) : Self.activationSeed()
         // A preview host can outlive the options sheet process, so re-read the
         // preferences at the start of every run instead of trusting its cache.
         RainOptions.refresh()
         ensureRenderer()
+        Self.updateSound()
     }
 
     override func stopAnimation() {
+        rainLog.info("view \(self.logID, privacy: .public): stopAnimation")
         super.stopAnimation()
         shutDown()
     }
@@ -197,6 +208,13 @@ final class RainView: ScreenSaverView {
             }
         }
         frameCount &+= 1
+        if !isPreview {
+            Self.lastFrameAt = CACurrentMediaTime()
+            if !Self.soundPlaying && frameCount % 30 == 1 { Self.updateSound() }
+        }
+        if frameCount % 300 == 1 {
+            rainLog.info("view \(self.logID, privacy: .public): frame \(self.frameCount, privacy: .public), visible \(self.window?.occlusionState.contains(.visible) ?? false, privacy: .public), window \(self.window?.windowNumber ?? -1, privacy: .public)")
+        }
         if economy && frameCount % 2 == 1 { return }   // every other frame: 30 fps
         ensureRenderer()
         guard let renderer else { return }
@@ -256,7 +274,37 @@ final class RainView: ScreenSaverView {
         halted = true
         renderer = nil
         runSeed = nil
+        Self.updateSound()
     }
+
+    /// The rain is heard while any display shows the screen saver (never from the thumbnail in
+    /// System Settings) and "Sound" is on, heavy or light to match "Heavy rain".
+    /// Only while frames are drawn, too: when the screen saver is dismissed, the host can go away
+    /// without stopAnimation or "will stop", and this process lingers for half a minute or more.
+    private static func updateSound() {
+        let drawing = CACurrentMediaTime() - lastFrameAt < 1
+        let playing = RainOptions.sound && drawing && instances.allObjects.contains { !$0.isPreview && !$0.halted }
+        soundPlaying = playing
+        RainSound.shared.update(playing: playing, heavy: RainOptions.heavyRain)
+        if playing && soundWatchdog == nil {
+            let t = Timer(timeInterval: 0.5, repeats: true) { _ in
+                if CACurrentMediaTime() - lastFrameAt >= 1 {
+                    rainLog.info("rain sound: no frames drawn for a second")
+                    updateSound()
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            soundWatchdog = t
+        } else if !playing {
+            soundWatchdog?.invalidate()
+            soundWatchdog = nil
+        }
+    }
+
+    /// When a view last drew a frame on a display (the thumbnail in System Settings aside).
+    private static var lastFrameAt: CFTimeInterval = -1_000
+    private static var soundPlaying = false
+    private static var soundWatchdog: Timer?
 
     private func applyOptionsChange(_ key: String) {
         RainOptions.refresh()
@@ -266,6 +314,9 @@ final class RainView: ScreenSaverView {
             renderer?.clockEnabled = RainOptions.showClock
         case RainOptionKey.heavyRain:
             renderer?.heavyRain = RainOptions.heavyRain
+            Self.updateSound()
+        case RainOptionKey.sound:
+            Self.updateSound()
         case RainOptionKey.stillCamera:
             renderer?.stillCamera = RainOptions.stillCamera
         case RainOptionKey.increasedTraffic:
@@ -288,6 +339,7 @@ final class RainView: ScreenSaverView {
     @objc private func screenSaverWillStop(_ note: Notification) {
         // The small thumbnail in System Settings keeps running.
         guard !isPreview else { return }
+        rainLog.info("view \(self.logID, privacy: .public): screensaver will stop")
         shutDown()
     }
 
@@ -316,7 +368,9 @@ final class RainView: ScreenSaverView {
         }
         sheet.onHeavyRainChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.heavyRain = on }
+            RainView.updateSound()
         }
+        sheet.onSoundChange = { _ in RainView.updateSound() }
         sheet.onIncreasedTrafficChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.increasedTraffic = on }
         }
