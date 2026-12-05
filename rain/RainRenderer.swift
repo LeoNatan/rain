@@ -30,7 +30,7 @@ struct RainUniforms {
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Plovdiv), shape-layer weights: sharp, soft, haze
+    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
     var n: SIMD4<Float> // display: EDR headroom (1 = SDR only), -, -, -
 }
 
@@ -49,7 +49,7 @@ private enum RendererError: Error { case missingFunction(String) }
 final class RainRenderer {
 
     private static let maxDrops = 4096
-    private static let maxLights = TrafficWorld.maxLights
+    private static let maxLights = max(TrafficWorld.maxLights, SceneEmitter.maxLights)
     private static let maxShapes = SceneEmitter.maxShapes
     private static let framesInFlight = 3
     private static let windscreenIncline: Float = 0.6
@@ -131,14 +131,14 @@ final class RainRenderer {
         didSet { simulation.rainIntensity = heavyRain ? 2.0 : 1.0 }
     }
 
-    /// Plovdiv, for testing: many more cars (off by default, see RainOptions).
+    /// Photo scenes, for testing: many more cars (off by default, see RainOptions).
     var increasedTraffic = false {
-        didSet { (world as? PlovdivWorld)?.increasedTraffic = increasedTraffic }
+        didSet { (world as? PhotoCityWorld)?.increasedTraffic = increasedTraffic }
     }
 
-    /// Plovdiv, for testing: police far more often (off by default, see RainOptions).
+    /// Photo scenes, for testing: police far more often (off by default, see RainOptions).
     var increasedPatrol = false {
-        didSet { (world as? PlovdivWorld)?.increasedPatrol = increasedPatrol }
+        didSet { (world as? PhotoCityWorld)?.increasedPatrol = increasedPatrol }
     }
 
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
@@ -203,12 +203,13 @@ final class RainRenderer {
             sbs.append(sb)
         }
 
-        // the Street scene takes your own photos (if any); Plovdiv has its own, in HDR
+        // the Street scene takes your own photos (if any); the photo scenes have their own, in HDR
         let seed64 = worldSeed ?? (UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1)
         let loaded: MTLTexture?
         switch scene {
         case .street:  loaded = Self.loadPhoto(device: device, bundle: bundle, seed: seed64)
-        case .plovdiv: loaded = Self.loadHDRPhoto(device: device, bundle: bundle, name: "Plovdiv")
+        case .plovdiv, .sanFrancisco, .goldenGate:
+            loaded = Self.loadHDRPhoto(device: device, bundle: bundle, name: scene.photoCity!.photo)
         default:       loaded = nil
         }
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
@@ -248,7 +249,8 @@ final class RainRenderer {
         case .landing: self.world = LandingWorld(seed: seed64 &* 2_654_435_761)
         case .airport: self.world = AirportWorld(seed: seed64 &* 2_654_435_761)
         case .traffic: self.world = TrafficWorld(seed: seed64 &* 2_654_435_761)
-        case .plovdiv: self.world = PlovdivWorld(seed: seed64 &* 2_654_435_761)
+        case .plovdiv, .sanFrancisco, .goldenGate:
+            self.world = PhotoCityWorld(city: scene.photoCity!, seed: seed64 &* 2_654_435_761)
         }
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)
@@ -302,7 +304,7 @@ final class RainRenderer {
         var u = RainUniforms(
             a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
-            c: SIMD4(photoAspect, hasPhoto ? 1 : 0, scene == .plovdiv ? PlovdivWorld.exposure : 0.8, 0.11),
+            c: SIMD4(photoAspect, hasPhoto ? 1 : 0, scene.photoCity?.exposure ?? 0.8, 0.11),
             d: SIMD4(16.0, 7.0, 1.0, seed),
             e: world.sceneParams,
             f: .zero,
@@ -316,7 +318,7 @@ final class RainRenderer {
         let lights = -cam * Self.bokehShift
         let pane = -cam * Self.glassShift
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
-        if scene == .plovdiv {
+        if scene.photoCity != nil {
             // its lights are lamps in the photo: they move with the photo layer, not on their own
             let photo = -street * Self.photoLayerZoom
             u.f.z = photo.x * aspect

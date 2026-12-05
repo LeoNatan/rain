@@ -1,0 +1,4 @@
+{"name": "goldenGate", "background": "sf2/bg.tiff", "reference": null,
+ "heatmaps": "sf2/heat", "work": "sf2/work", "swift": "sf2/GoldenGateData.swift", "raw": "sf2/sf2.raw", "width": 1920,
+ "sdr": true, "disc_radius": 0.00947, "intensity_scale": 9.99, "max_lights": 700,
+ "landmarks": [{"name": "Golden Gate Bridge", "box": [0.45, 0.500, 0.5375, 0.543], "boost": 1.6, "saturate": 1.2}]}

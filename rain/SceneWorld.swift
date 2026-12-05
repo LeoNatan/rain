@@ -13,9 +13,9 @@ import Foundation
 import simd
 
 enum RainScene: String, CaseIterable {
-    case street, river, tokyo, towers, landing, airport, traffic, plovdiv
+    case street, river, tokyo, towers, landing, airport, traffic, plovdiv, sanFrancisco, goldenGate
 
-    /// Localised name; "Tokyo" and "Plovdiv" are the same in every language.
+    /// Localised name; the cities ("Tokyo", "Plovdiv", "San Francisco", "Golden Gate") are the same in every language.
     var title: String {
         switch self {
         case .street: return RainStrings.street
@@ -26,6 +26,8 @@ enum RainScene: String, CaseIterable {
         case .airport: return RainStrings.airport
         case .traffic: return RainStrings.traffic
         case .plovdiv: return "Plovdiv"
+        case .sanFrancisco: return "San Francisco"
+        case .goldenGate: return "Golden Gate"
         }
     }
 
@@ -43,15 +45,25 @@ enum RainScene: String, CaseIterable {
         case .landing: return SIMD4(4, 0.30, 0.70, 0.30)
         case .airport: return SIMD4(5, 0.80, 0.25, 0.05)
         case .traffic: return SIMD4(6, 0.25, 0.70, 0.30)
-        case .plovdiv: return SIMD4(7, 0.30, 0.65, 0.25)
+        case .plovdiv, .sanFrancisco, .goldenGate: return SIMD4(7, 0.30, 0.65, 0.25)
         }
     }
 
     /// Highlights above SDR white on displays that can show them (a photograph with real lamps in it).
-    var usesHDR: Bool { self == .plovdiv }
+    var usesHDR: Bool { photoCity != nil }
 
     /// The camera never drifts, whatever "Still camera" says.
-    var staticCamera: Bool { self == .plovdiv }
+    var staticCamera: Bool { photoCity != nil }
+
+    /// The scenes made from a photograph, with their lamps, roads and traffic (PhotoCityWorld).
+    var photoCity: PhotoCity? {
+        switch self {
+        case .plovdiv: return .plovdiv
+        case .sanFrancisco: return .sanFrancisco
+        case .goldenGate: return .goldenGate
+        default: return nil
+        }
+    }
 }
 
 /// Layout must match `ShapeInstance` in Shaders.metal.
@@ -101,7 +113,7 @@ extension BokehField: SceneWorld {
 /// Collects one frame's lights and shapes, culling what is off screen
 /// (and, with the neon clock on, keeping its corner free of street lights).
 final class SceneEmitter {
-    static let maxLights = 512
+    static let maxLights = 2048            // San Francisco draws ~1500 (its lamps, then traffic)
     static let maxShapes = 8192
 
     private(set) var lights: [GPUBokeh] = []

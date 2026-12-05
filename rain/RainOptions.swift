@@ -121,7 +121,7 @@ enum RainOptions {
         }
     }
 
-    /// Plovdiv, for testing: many more cars on the streets and the highway (off by default).
+    /// Photo scenes, for testing: many more cars on the streets and the highways (off by default).
     static var increasedTraffic: Bool {
         get { defaults?.bool(forKey: increasedTrafficKey) ?? false }
         set {
@@ -132,7 +132,7 @@ enum RainOptions {
         }
     }
 
-    /// Plovdiv, for testing: police far more often, on the highway and in the city (off by default).
+    /// Photo scenes, for testing: police far more often, on the highways and in the city (off by default).
     static var increasedPatrol: Bool {
         get { defaults?.bool(forKey: increasedPatrolKey) ?? false }
         set {
@@ -313,7 +313,7 @@ enum RainStrings {
     static var powerSaving: String { entry.5 }
     static var stillCamera: String { entry.6 }
 
-    // Plovdiv's testing switches: English only
+    // the photo scenes' testing switches: English only
     static let increasedTraffic = "Increased traffic"
     static let increasedPatrol = "Increased patrol"
 }
@@ -333,7 +333,7 @@ final class RainOptionsSheet: NSObject {
     private let stillToggle = NSSwitch()
     private let trafficToggle = NSSwitch()
     private let patrolToggle = NSSwitch()
-    private var plovdivLabels: [NSTextField] = []
+    private var photoCityLabels: [NSTextField] = []
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
     var onClockChange: (Bool) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
@@ -397,8 +397,8 @@ final class RainOptionsSheet: NSObject {
         patrolToggle.target = self
         patrolToggle.action = #selector(patrolToggled(_:))
         let patrolRow = row(RainStrings.increasedPatrol, patrolToggle)
-        plovdivLabels = [trafficRow, patrolRow].compactMap { $0.views.first as? NSTextField }
-        updatePlovdivRows()
+        photoCityLabels = [trafficRow, patrolRow].compactMap { $0.views.first as? NSTextField }
+        updatePhotoCityRows()
 
         let done = NSButton(title: RainStrings.done, target: self, action: #selector(close(_:)))
         done.bezelStyle = .push
@@ -469,15 +469,15 @@ final class RainOptionsSheet: NSObject {
         trafficToggle.state = RainOptions.increasedTraffic ? .on : .off
         patrolToggle.state = RainOptions.increasedPatrol ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
-        updatePlovdivRows()
+        updatePhotoCityRows()
     }
 
-    /// Plovdiv's testing switches mean nothing in the other scenes.
-    private func updatePlovdivRows() {
-        let on = RainOptions.scene == .plovdiv
+    /// The photo scenes' testing switches mean nothing in the other scenes.
+    private func updatePhotoCityRows() {
+        let on = RainOptions.scene.photoCity != nil
         trafficToggle.isEnabled = on
         patrolToggle.isEnabled = on
-        for label in plovdivLabels { label.textColor = on ? .labelColor : .disabledControlTextColor }
+        for label in photoCityLabels { label.textColor = on ? .labelColor : .disabledControlTextColor }
     }
 
     @objc private func trafficToggled(_ sender: NSSwitch) {
@@ -525,7 +525,7 @@ final class RainOptionsSheet: NSObject {
         let i = max(0, sender.indexOfSelectedItem)
         let scene = RainScene.allCases[min(i, RainScene.allCases.count - 1)]
         RainOptions.scene = scene
-        updatePlovdivRows()
+        updatePhotoCityRows()
     }
 
     @objc private func close(_ sender: Any?) {

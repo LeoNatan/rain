@@ -6,7 +6,8 @@ same view shows them, and heatmaps painted over the photo say what moves: lamps 
 streets with a car now and then, a highway with heavy traffic, traffic lights, and police.
 
 This folder holds the generator that turns the photographs and heatmaps into the scene's data.
-The runtime side is `rain/PlovdivWorld.swift`.
+The runtime side is `rain/PhotoCityWorld.swift` (shared with the San Francisco scenes since; their
+generator, `tools/photocity`, grew out of this one).
 
 ## Inputs
 
@@ -149,7 +150,7 @@ floats. The 3 lowest mantissa bits are rounded away: they are noise, nearly inco
 steps of 1/128 are invisible in a lens blur. `pack.swift` then LZFSE-compresses everything after
 the header.
 
-## At runtime: `PlovdivWorld.swift`
+## At runtime: `PhotoCityWorld.swift`
 
 ### Placement and look
 

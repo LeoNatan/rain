@@ -85,13 +85,28 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 ### Plovdiv.
 Dusk over Plovdiv from a wooded hillside, with Bunardzhik hill and its monument in the middle.
 
-- The only scene made from a photograph: the city is a real view, thrown out of focus, and its lamps are bokeh discs exactly where an out-of-focus shot of the same view shows them, a row of orange lamps along the path up the hill, warm and cool lights across the town.
+- Made from a photograph, like San Francisco and Golden Gate: the city is a real view, thrown out of focus, and its lamps are bokeh discs exactly where an out-of-focus shot of the same view shows them, a row of orange lamps along the path up the hill, warm and cool lights across the town.
 - Heatmaps painted over the photo say what lives: a few lamps flicker now and then, a car comes along the streets every so often, the highway on the plain carries heavy traffic, and the traffic lights on the boulevard run red, red and amber, green, amber.
 - Traffic keeps to the right: cars coming towards you (headlights) drive on the left of the road, cars going away (tail lights) on the right. They keep their distance, brake for the car ahead (their brake lights come on), wait at red, and stop at amber when they still can.
 - Now and then a police car passes with its blue lights flashing, often on the highway and once in a while on patrol in the city. On an HDR display the strobes flash far above everything else.
-- For testing, **Increased traffic** and **Increased patrol** in Options (available when Plovdiv is selected) fill the roads and bring the police round far more often.
+- For testing, **Increased traffic** and **Increased patrol** in Options (available in the photo scenes) fill the roads and bring the police round far more often.
 - On an HDR display the lamps and headlights shine above the paper-white of the scene.
 - The camera never drifts here: the view stays put, as from a window you are standing at.
+
+### San Francisco.
+Dusk over San Francisco from Twin Peaks: Market Street running straight into downtown, the Bay Bridge beyond, and the road curling around the summit right below you.
+
+- A photograph like Plovdiv, with its own out-of-focus twin for the lamps. City Hall glows in its pride colours, a little stronger than the camera caught them.
+- Market Street carries heavy traffic through five sets of lights, and the freeway towards the Bay Bridge medium traffic. Every set of lights runs its own signal, the American way (red, green, yellow, with no red and yellow before green), and the ones along one stretch settle into a green wave: each shifts its red a little until it turns green just as the cars from the previous one arrive.
+- Cars round the hairpin below the summit, its long-exposure light trails taken out of the photo.
+- The police here run red, blue and white, and come by 1.6 times as often as in Plovdiv; each patrol works its way down Market Street through the lights, so one is in view most of the time.
+- Everything else as in Plovdiv: flickering lamps, lawful traffic, the test switches, HDR highlights, a still camera.
+
+### Golden Gate.
+Dusk from Twin Peaks the other way: the Golden Gate Bridge across the bay, the Richmond and the Sunset below, steep streets in front.
+
+- The photograph has no out-of-focus twin, and it is not HDR: the lamps are found in the sharp photo, and the ones the camera clipped get their brightness back (from how far the clipping spreads), so they shine above paper-white on an HDR display. The bridge's lights stand out a little more than in the photo.
+- Its light trails are taken out of the streets, and streets, medium roads and highways carry their own traffic, through stops that keep a green wave where they line up. Police in red, blue and white, 1.6 times as often as in Plovdiv.
 
 ## What you'll see
 
@@ -127,7 +142,7 @@ Dusk over Plovdiv from a wooded hillside, with Bunardzhik hill and its monument 
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
-4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or Plovdiv) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
+4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic, Plovdiv, San Francisco or Golden Gate) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
@@ -148,7 +163,7 @@ Differences from an Xcode build:
 
 ## Your own street
 
-By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural; Plovdiv always shows its own photograph.
+By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural; Plovdiv, San Francisco and Golden Gate always show their own photographs.
 
 ## How it works
 
@@ -182,8 +197,10 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `LandingWorld.swift` | Landing |
 | `AirportWorld.swift` | Airport |
 | `TrafficWorld.swift` | Traffic: the lanes' stop-and-go, and the view in the rear-view mirror |
-| `PlovdivWorld.swift` | Plovdiv: the photo's lamps and their behaviour, cars along the streets |
+| `PhotoCityWorld.swift` | Plovdiv, San Francisco, Golden Gate: the photo's lamps and their behaviour, traffic, signals and green waves, police |
+| `PhotoSceneData.swift` | What a photo scene is made of (lamps, roads, stops) |
 | `PlovdivData.swift`, `Plovdiv.bgh` | Plovdiv's lamps and its blurred HDR photograph, generated by `tools/plovdiv` |
+| `SanFranciscoData.swift`, `SanFrancisco.bgh`, `GoldenGateData.swift`, `GoldenGate.bgh` | The San Francisco scenes' lamps, roads, stops and photographs, generated by `tools/photocity` |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `PowerState.swift` | Battery, Low Power Mode and weak-GPU detection for energy saving |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |

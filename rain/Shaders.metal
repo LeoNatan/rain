@@ -20,7 +20,7 @@ struct Uniforms {
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Plovdiv), shape-layer weights: sharp, soft, haze
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
     float4 n; // display: EDR headroom (1 = SDR only), -, -, -
 };
 
@@ -383,7 +383,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     } else if (kind < 6.5) {
         col = trafficStreet(g, aspect * U.e.x, U.e.y, kTrafficFocal, U.e.z, U.d.w * 100.0, U.e.w, 1.0, 2.0 / U.b.y);
     } else {
-        // Plovdiv: the lens-blurred photograph (linear HDR), its lamps drawn as bokeh on top
+        // photo scenes: the lens-blurred photograph (linear HDR), its lamps drawn as bokeh on top
         col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     }
 
