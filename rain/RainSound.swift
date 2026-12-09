@@ -7,9 +7,13 @@
 //  crossfaded into its start). One player for the whole process, whatever the number of
 //  displays; the thumbnail in System Settings stays silent. The loop is decoded once and
 //  scheduled as a looping buffer, which repeats sample-accurately, unlike file playback.
+//  The rain never gets louder than it would be at a low system volume: above that, it is
+//  turned down by as many decibels as the system volume is turned up.
 //
 
 import AVFoundation
+import CoreAudio
+import AudioToolbox
 import os
 
 final class RainSound {
@@ -18,6 +22,9 @@ final class RainSound {
     /// Level of the loops (they are mastered to −23 / −29 dBFS RMS).
     private static let volume: Float = 0.8
     private static let fadeIn: Float = 2.0, fadeOut: Float = 0.8, crossfade: Float = 1.5
+    /// The loudest the rain gets, as a system volume: below it the system volume is followed,
+    /// above it the rain sounds as it would at this volume.
+    private static let maxSystemVolume: Float32 = 0.15
 
     private let engine = AVAudioEngine()
     private var players: [Bool: AVAudioPlayerNode] = [:]     // heavy → player
@@ -28,11 +35,84 @@ final class RainSound {
     private var timer: Timer?
     private var wanted = false
     private var heavy = false
+    private var outputDevice = AudioObjectID(kAudioObjectUnknown)
+    private lazy var systemVolumeChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.capVolume() }
 
     private init() {
         // a new output device (headphones, AirPlay) stops the engine: start over on the new one
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                queue: .main) { [weak self] _ in self?.restart() }
+        var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+            self?.followOutputDevice()
+        }
+        followOutputDevice()
+    }
+
+    private static func address(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioDevicePropertyScopeOutput,
+                                element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+    }
+
+    /// Watches the volume of the current output device.
+    private func followOutputDevice() {
+        var volume = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        if outputDevice != kAudioObjectUnknown {
+            AudioObjectRemovePropertyListenerBlock(outputDevice, &volume, .main, systemVolumeChanged)
+        }
+        var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
+        var device = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        if AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) != noErr {
+            device = AudioObjectID(kAudioObjectUnknown)
+        }
+        outputDevice = device
+        if device != kAudioObjectUnknown {
+            AudioObjectAddPropertyListenerBlock(device, &volume, .main, systemVolumeChanged)
+        }
+        capVolume()
+    }
+
+    /// Turns the mixer down so that the rain is no louder than at `maxSystemVolume`.
+    private func capVolume() {
+        var gain: Float = 1
+        var address = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        var volume: Float32 = 0, size = UInt32(MemoryLayout<Float32>.size)
+        // a device without a volume control (fixed output) is left alone
+        if outputDevice != kAudioObjectUnknown,
+           AudioObjectGetPropertyData(outputDevice, &address, 0, nil, &size, &volume) == noErr,
+           volume > Self.maxSystemVolume {
+            if let now = decibels(volume), let max = decibels(Self.maxSystemVolume) {
+                gain = pow(10, (max - now) / 20)
+            } else {
+                gain = Self.maxSystemVolume / volume
+            }
+        }
+        if engine.mainMixerNode.outputVolume != gain {
+            engine.mainMixerNode.outputVolume = gain
+            rainLog.debug("rain sound: system volume \(volume, privacy: .public), gain \(gain, privacy: .public)")
+        }
+    }
+
+    /// The device's level in dB at a volume, from its main volume control or else its first channel's.
+    /// Found by inverting the device's dB-to-volume conversion: its volume-to-dB conversion can be
+    /// wrong (the MacBook Pro speakers report a straight line, −11.9 dB at 81%, for a real −6.3 dB).
+    private func decibels(_ scalar: Float32) -> Float32? {
+        for element in [kAudioObjectPropertyElementMain, 1] {
+            var range = AudioValueRange(), size = UInt32(MemoryLayout<AudioValueRange>.size)
+            var address = Self.address(kAudioDevicePropertyVolumeRangeDecibels, element: element)
+            guard AudioObjectGetPropertyData(outputDevice, &address, 0, nil, &size, &range) == noErr,
+                  range.mMinimum < range.mMaximum else { continue }
+            address = Self.address(kAudioDevicePropertyVolumeDecibelsToScalar, element: element)
+            var low = Float32(range.mMinimum), high = Float32(range.mMaximum), failed = false
+            for _ in 0..<24 {
+                var value = (low + high) / 2
+                size = UInt32(MemoryLayout<Float32>.size)
+                guard AudioObjectGetPropertyData(outputDevice, &address, 0, nil, &size, &value) == noErr else { failed = true; break }
+                if value < scalar { low = (low + high) / 2 } else { high = (low + high) / 2 }
+            }
+            if !failed { return (low + high) / 2 }
+        }
+        return nil
     }
 
     private func restart() {
