@@ -22,6 +22,11 @@ struct Uniforms {
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
     float4 n; // display: EDR headroom (1 = SDR only), -, -, -
+    float4 o; // trees (photo scenes): left tree's anchor (photo fractions), reach (photo heights), present
+    float4 p; // right tree's, the same
+    float4 q; // left tree's sway (photo heights): whole tree, three limbs
+    float4 r; // right tree's, the same
+    float4 w; // twigs: left tree's two modes, right tree's two
 };
 
 bool isTraffic(float kind) { return kind > 5.5 && kind < 6.5; }
@@ -314,11 +319,47 @@ float3 trafficStreet(float2 g, float vx, float hz, float f, float warm, float sk
     return col;
 }
 
-float3 photoSample(texture2d<float> photo, sampler s, float2 uv, float viewAspect, float photoAspect) {
+/// Where a point of the view falls on the photo (photo fractions): the photo covers the view, cropped to fit.
+float2 photoUV(float2 uv, float viewAspect, float photoAspect) {
     float2 p = uv - 0.5;
     if (viewAspect > photoAspect) p.y *= photoAspect / viewAspect;
     else                          p.x *= viewAspect / photoAspect;
-    return photo.sample(s, p + 0.5).rgb;
+    return p + 0.5;
+}
+
+float3 photoSample(texture2d<float> photo, sampler s, float2 uv, float viewAspect, float photoAspect) {
+    return photo.sample(s, photoUV(uv, viewAspect, photoAspect)).rgb;
+}
+
+// Where the point of the photo showing the trees at `pu` was before they swayed (TreeSway.swift).
+// The left one is the tree left of the middle, the right
+// one right of it. Every mode bends about the tree's anchor, shaped like a cantilever's static
+// deflection, so the tips move most; the three limbs share the crown by direction from the anchor,
+// the two twig modes by a fixed fine noise.
+float2 unswayed(float2 pu, float photoAspect, constant Uniforms& U) {
+    bool right = pu.x > 0.5;
+    float4 shape = right ? U.p : U.o;
+    float4 modes = right ? U.r : U.q;
+    float2 twigs = right ? U.w.zw : U.w.xy;
+    float2 rel = float2((pu.x - shape.x) * photoAspect, pu.y - shape.y);       // photo heights
+    float dist = max(length(rel), 1e-4);
+    float sN = saturate(dist / shape.z);
+    float bend = sN * sN * (6.0 - 4.0 * sN + sN * sN) / 3.0;                  // 1 at the tip
+    float limbBend = saturate((sN - 0.25) / 0.75);
+    limbBend *= limbBend;
+    float twigBend = sN * sN * sN;
+    float3 share = (0.5 + 0.5 * cos(atan2(rel.y, rel.x) * 6.0 + float3(0.0, 2.094, 4.189) + (right ? 1.3 : 0.0)))
+                 * (2.0 / 3.0);                                               // sums to 1
+    float2 fine = pu * float2(photoAspect, 1.0) * 28.0;
+    float2 n = float2(vnoise(fine), vnoise(fine + 31.7)) - 0.5;
+    float amount = modes.x * bend + dot(modes.yzw, share) * limbBend + dot(twigs, n) * 2.0 * twigBend;
+    float2 d = float2(-rel.y, rel.x) / dist * amount;                         // sideways about the anchor
+    return pu - float2(d.x / photoAspect, d.y);
+}
+
+// The trees where they have swayed to: premultiplied colour and alpha at a point of the photo.
+float4 swayingTrees(texture2d<float> trees, sampler s, float2 pu, float photoAspect, constant Uniforms& U) {
+    return trees.sample(s, unswayed(pu, photoAspect, U));
 }
 
 // Neon tube sign: white-hot core, coloured glow and a wide haze.
@@ -354,6 +395,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
                               texture2d<float> shapesSharp [[texture(5)]],
                               texture2d<float> shapesSoft [[texture(6)]],
                               texture2d<float> shapesHaze [[texture(7)]],
+                              texture2d<float> trees [[texture(8)]],
                               sampler s [[sampler(0)]]) {
     float aspect = U.a.x;
     float t = U.a.y;
@@ -385,6 +427,10 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     } else {
         // photo scenes: the lens-blurred photograph (linear HDR), its lamps drawn as bokeh on top
         col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
+        if (U.o.w > 0.5) {
+            float4 tree = swayingTrees(trees, s, photoUV(uvS, aspect, U.c.x), U.c.x, U);
+            col = col * (1.0 - tree.a) + tree.rgb * U.c.z;
+        }
     }
 
     // neon tubes, panels and reflection streaks, out of focus at three radii
@@ -472,7 +518,11 @@ float apertureDist(float2 p, float blades, float rot, float roundness) {
     return mix(poly, r, roundness);
 }
 
-fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
+// Drawn in the scene pass, after the scene: the scene's uniforms, sampler and textures are still bound.
+fragment float4 bokehFragment(BokehVOut in [[stage_in]],
+                              constant Uniforms& U [[buffer(0)]],
+                              texture2d<float> photo [[texture(0)]],
+                              sampler s [[sampler(0)]]) {
     if (in.clip > 0.5) {
         if (in.clip < 1.5 ? mirrorHousing(in.g, in.aspect) < 0.0 : mirrorGlass(in.g, in.aspect) > 0.0) discard_fragment();
     }
@@ -495,7 +545,16 @@ fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
         float dust = 0.93 + 0.07 * vnoise(q * 9.0 + in.seed * 50.0);
         col[c] = body * (0.72 + rim) * rings * dust;
     }
-    return float4(col * in.color * in.intensity, 1.0);
+    col *= in.color * in.intensity;
+    // photo scenes: every light is in the city, behind the trees, which hide it where they sway to.
+    // A branch cuts its own silhouette out of the disc, as in the out-of-focus photo: the trees'
+    // sharp matte (the photo's alpha, tools/plovdiv/trees.py), not their lens-blurred layer.
+    if (U.o.w > 0.5) {
+        float2 uv = float2(in.g.x / in.aspect, in.g.y);
+        float2 uvS = (uv - 0.5) / U.k.w + 0.5 + U.f.xy;
+        col *= 1.0 - photo.sample(s, unswayed(photoUV(uvS, in.aspect, U.c.x), U.c.x, U)).a;
+    }
+    return float4(col, 1.0);
 }
 
 // ───────────────────────── neon shapes & streaks ─────────────────────────

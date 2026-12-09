@@ -267,6 +267,7 @@ final class RainView: ScreenSaverView {
         renderer?.stillCamera = RainOptions.stillCamera
         renderer?.increasedTraffic = RainOptions.increasedTraffic
         renderer?.increasedPatrol = RainOptions.increasedPatrol
+        renderer?.increasedWind = RainOptions.increasedWind
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -323,6 +324,8 @@ final class RainView: ScreenSaverView {
             renderer?.increasedTraffic = RainOptions.increasedTraffic
         case RainOptionKey.increasedPatrol:
             renderer?.increasedPatrol = RainOptions.increasedPatrol
+        case RainOptionKey.increasedWind:
+            renderer?.increasedWind = RainOptions.increasedWind
         case RainOptionKey.scene, RainOptionKey.differentViews:
             // These change which world is built, so the next frame starts a new renderer.
             // (This process's own change arrives here too: the sheet doesn't rebuild anything itself.)
@@ -376,6 +379,9 @@ final class RainView: ScreenSaverView {
         }
         sheet.onIncreasedPatrolChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.increasedPatrol = on }
+        }
+        sheet.onIncreasedWindChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.increasedWind = on }
         }
         sheet.onPowerSavingChange = { _ in
             PowerState.invalidate()          // takes effect on the next frame

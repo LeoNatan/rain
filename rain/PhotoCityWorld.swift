@@ -46,9 +46,17 @@ struct PhotoCity {
     /// European signals show red and amber together before green; American ones go straight
     /// from red to green.
     let redAmber: Bool
+    /// Trees torn out of the photo (<name>Trees.bgh), swaying in the wind (TreeSway).
+    var trees: [TreeSway.Tree] = []
 
     static let plovdiv = PhotoCity(photo: "Plovdiv", data: .plovdiv, exposure: 0.85, lampLevel: 1,
-                                   horizon: 0.43, depthSpan: 0.35, police: .bulgarian, patrol: 1, redAmber: true)
+                                   horizon: 0.43, depthSpan: 0.35, police: .bulgarian, patrol: 1, redAmber: true,
+                                   trees: [
+                                       // the left one leans in from beyond the left edge
+                                       TreeSway.Tree(anchor: SIMD2(-0.02, 0.62), reach: 0.68, frequency: 0.45, delay: 0),
+                                       // the right one's main limb leaves the frame at the right edge
+                                       TreeSway.Tree(anchor: SIMD2(1.0, 0.70), reach: 0.85, frequency: 0.38, delay: 2.0),
+                                   ])
     static let sanFrancisco = PhotoCity(photo: "SanFrancisco", data: .sanFrancisco, exposure: 0.85, lampLevel: 0.75,
                                         horizon: 0.50, depthSpan: 0.35, police: .american, patrol: 1.6, redAmber: false)
     static let goldenGate = PhotoCity(photo: "GoldenGate", data: .goldenGate, exposure: 0.8, lampLevel: 1,

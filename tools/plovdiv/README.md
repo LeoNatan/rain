@@ -11,23 +11,32 @@ generator, `tools/photocity`, grew out of this one).
 
 ## Inputs
 
-All four images share one framing, taken from the same spot:
+The images share one framing, taken from the same spot:
 
 | File | What it is |
 | --- | --- |
-| `bg.jxl` | **Background**: the sharp photo, 9092 × 6061, HDR (Rec. 2100 PQ) |
-| `reference.jxl` | **Reference**: the same view thrown out of focus. It shows where the lamps are and what their bokeh discs look like |
-| `lights1.jxl` | **Heatmap**: the background's framing, transparent except for paint. Green on lamps that flicker now and then, yellow along streets with occasional traffic, red along the highway with heavy traffic |
-| `lights2.jxl` | **Heatmap**: blue on the traffic lights |
+| `bg.jxl` | **Background**: the sharp photo, HDR (Rec. 2100 PQ). Kept in this folder |
+| `reference.jxl` | **Reference**: the same view thrown out of focus. It shows where the lamps are and what their bokeh discs look like. Kept in this folder |
+| `lights1.jxl` | **Heatmap** (lost): the background's framing, transparent except for paint. Green on lamps that flicker now and then, yellow along streets with occasional traffic, red along the highway with heavy traffic |
+| `lights2.jxl` | **Heatmap** (lost): blue on the traffic lights |
 
-Any heatmap may hold any colour; the generator reads them all and merges them.
+Any heatmap may hold any colour; the generator reads them all and merges them. The trees
+(`trees.py`) need only the background.
+
+**The heatmaps are lost.** What `heatmaps.py` made of them is kept in this folder instead, as
+`heatmaps.json`, rebuilt from `PlovdivData.swift`: the roads, the traffic lights, and the
+flickering lamps with their positions, colours and sharp-photo peaks. The patches the lamps were
+painted in are gone, and with them how a patch's brightness was shared among its lamps, so each
+lamp also carries its brightness as it was measured then (`intensity`), which `export.py` uses as
+it is. Run on the old analysis, `export.py` with this file gives back the same `PlovdivData.swift`
+(flickering lamps exactly, steady lamps within the decoding noise below).
 
 ## Outputs
 
-Both go into `rain/`:
+All three go into `rain/`:
 
 - **`PlovdivData.swift`**:
-  - `lights`: the steady lamps (325)
+  - `lights`: the steady lamps (460, taken apart from the reference's light by `lamps.py`)
   - `flickers`: the flickering lamps (40)
   - `roads`: 25 streets and 1 highway, as centre lines
   - `trafficLights`: 2 heads
@@ -35,10 +44,12 @@ Both go into `rain/`:
 
   Positions are fractions of the photo (x right, y down). Intensities are linear, where 1 is SDR
   white.
-- **`Plovdiv.bgh`**: the background with its lamp cores taken out and lens-blurred, 1920 × 1280.
-  It is linear RGBA half floats behind a 12-byte header (`"RGBH"`, width, height, little endian),
-  and the body is LZFSE-compressed. The 7.4 MB file is loaded straight into an `rgba16Float`
-  texture.
+- **`Plovdiv.bgh`**: the background without its two trees, with its lamp cores taken out and
+  lens-blurred, 1920 × 1280. It is linear RGBA half floats behind a 12-byte header (`"RGBH"`,
+  width, height, little endian), and the body is LZFSE-compressed. The 6.3 MB file is loaded
+  straight into an `rgba16Float` texture.
+- **`PlovdivTrees.bgh`**: the two trees, lens-blurred the same way, in the same format with
+  premultiplied colour (2.6 MB: it is empty outside the trees).
 
 ## The pipeline
 
@@ -61,11 +72,11 @@ the background with it.
 
 **Finding the discs.** A 45 × 45 grey opening (smoothed, σ 6) removes the discs from the
 reference and leaves the sky and buildings behind them. Subtracting that gives a residual that
-holds only the lights. Peaks of the residual (local maxima over 17 px, above 0.035) are disc
+holds only the lights. Peaks of the residual (local maxima over 17 px, above 0.018) are disc
 centres. Three filters drop what isn't a lamp:
 
 - sky-blue residue along the sharp branches against the sky (red < 0.45 × blue)
-- anything too faint (luminance < 0.03)
+- anything too faint (luminance < 0.012)
 - anything in the top 38 % of the frame, which is only sky and branches
 
 **Disc size.** The disc radius is the median half-maximum radius of bright, isolated discs: 14 px
@@ -119,7 +130,7 @@ with alpha > 0.35 are sorted into classes, where "high" means > 0.7 and "low" me
 
 **Traffic lights (blue).** Each blue dab of at least 3 px is one signal head, at its centroid.
 
-The script writes `heatmaps.json`, plus `heatmaps.png`: the roads (far end circled), the
+(With the heatmaps lost, this step no longer runs: see Inputs.) The script writes `heatmaps.json`, plus `heatmaps.png`: the roads (far end circled), the
 flickering lamps and the signals, drawn on the background for checking.
 
 ### 4. Measuring and writing: `export.py`
@@ -135,7 +146,11 @@ blurred background under it:
 - **Colour:** that difference, normalized to its brightest channel. Colour sampled from the sky
   or the sharp photo came out wrong; this doesn't.
 - **Intensity:** its peak ÷ 0.72, since the bokeh shader's core is 0.72 × intensity × colour.
-- Discs fainter than 0.02 are dropped.
+- Discs fainter than 0.012 are dropped.
+
+The thresholds above were halved once (from 0.035, 0.03 and 0.02), which added 72 fainter lamps
+the reference shows, mostly along the streets on the hillsides; the lamps found before stayed
+where they were.
 
 **Flickering lamps.** The discs within 1.3 disc radii of a patch's lamps become those lamps, so
 nothing is drawn twice. Their total brightness is shared among the patch's lamps in proportion to
@@ -149,6 +164,92 @@ all discs, so no stray pixel becomes the brightest lamp in town.
 floats. The 3 lowest mantissa bits are rounded away: they are noise, nearly incompressible, and
 steps of 1/128 are invisible in a lens blur. `pack.swift` then LZFSE-compresses everything after
 the header.
+
+### 5. The trees: `trees.py`
+
+The two bare trees framing the view are torn out of the sharp background, so the scene can sway
+them. It works on the sharp photo, where a branch is a crisp line, not on the blurred one.
+
+**The sky behind them.** A polynomial (cubic across, quartic down) is fitted to the sky above
+0.405 of the height, refitted four times without the pixels darker than 93 % of the fit: branches
+only darken the sky, so they drop out.
+
+**The matte against the sky.** The bark colour is the median of the pixels darker than 12 % of
+the sky. A pixel's alpha is how far it sits from the sky towards the bark (the projection of
+sky − pixel onto sky − bark). The left tree may be left of 0.3 of the width, the right one
+right of 0.6.
+
+**Below the sky line.** The branches carry on over the haze and the city, down to where the
+right tree's main limb leaves the frame. The city is full of dark lines too; three things tell a
+branch from them:
+
+- it is a dark ridge (Sato filter on log luminance, σ 2–15) at least 60 % darker than the 81 px
+  around it; the thickest limbs, wider than that, are simply very dark (luminance < 0.03) and as
+  much darker than their surroundings (a dark hill is not);
+- it is soft: the trees are close to the lens and out of focus, while the city is sharp (fine
+  gradient over coarse gradient, pooled over σ 6);
+- it keeps 12 px away from anything lit (luminance > 0.5): the dark rims of windows and lamps
+  look like ridges.
+
+A branch is grown from the branches in the sky along the cheapest path through those cues
+(geodesic distance at quarter resolution, cost 1 on a branch and up to 31 off it, budget 5000),
+so a short weak stretch where a branch crosses something bright does not cut it off. At full
+resolution, only what is still connected to the branches in the sky is kept. Below the sky the
+left tree may be left of 0.12 of the width and above 0.68 of the height, the right one right of
+0.74 and above 0.72. What is left out (the bushes along the bottom, a few twigs) stays in the
+background; it is near the anchors, where the sway is small.
+
+**The background without them.** Under the branches in the sky, the sky model plus the sky's own
+drift around it (normalized convolution, σ 25); over the city, the surroundings filled in
+(σ 6, or σ 30 inside the thickest limbs), from the pixels between the lights only, so no
+window spreads into a limb's place. The matte, grown by 2 px, says where.
+
+**The trees.** Photo − (1 − alpha) · tree-free background, so that the two composite back into
+the photo exactly: premultiplied colour, with the alpha.
+
+Both then go through what `analyze.py` and `export.py` do to the background: the lamp cores
+taken out (of the tree-free photo), the same disc blur, area resampling to 1920 px, the 3 lowest
+mantissa bits dropped. Composited, they give the old background back, except on the dense twigs
+against the sky: there the old lamp removal mistook the bits of sky between the twigs for lamps
+and darkened them. The trees are now as light as the photo has them.
+
+The background's alpha (1 everywhere before, and unused) carries the trees' sharp matte, area
+resampled but not blurred, for the lamps behind them (see the runtime section).
+
+### 6. Lamps: `lamps.py`
+
+`analyze.py` finds the lamps one disc at a time, as peaks, and that loses most of the city: where
+lamps crowd (a lit facade, a row of street lights, the far suburbs) the reference's discs overlap
+into one glowing patch, and the farther the lamps, the dimmer and the more of them there are. Its
+steady lamps are replaced here by the reference's light, taken apart into discs:
+
+- **The light.** The reference, lined up and at the photo's exposure, less the tree-free
+  background (`trees.py`'s), less the haze: the reference's city is a little brighter all over, a
+  light much wider than a disc (grey opening 25 px, smoothed over 31 px), which is not lamps.
+- **Behind the trees.** Every lamp is behind them, and the reference shows them as a blurred veil
+  over the lamps: the trees' colour and matte, blurred by the reference's disc, are taken back out
+  (light = (reference − blurred trees) / (1 − blurred matte), the matte at most 0.7), so a lamp
+  behind a branch comes out as bright as one in the open. The scene draws the branches over it.
+- **Deconvolved** (Richardson–Lucy, 80 rounds) with the reference's own disc: flat, its edge at
+  8.6 px of the 1280 px photo, 11 px wide, as measured on its isolated lamps. The light gathers
+  into the lamps that drew it: one point for a lone lamp, several for a cluster, a scatter of
+  faint ones over the far city.
+- **Cut into lamps**: a watershed around each peak (3 px apart at least). A lamp's light is the
+  sum in its basin, made the scene's intensity through the scene's disc (the same light in all);
+  its colour is the reference's under it.
+- **Left alone**: above 0.40 of the height (sky and haze), lamps fainter than 0.03 and sky-blue light
+  (red < 0.45 × blue, as in `analyze.py`).
+- **The floodlight** in the bushes at the bottom right, taken out of the background by `trees.py`,
+  comes back as the few lamps the reference shows there. The reference clips there (about 17×
+  white), so they are as bright as it can tell.
+- **The flickering lamps** stay where `heatmaps.json` has them. The lamps found on them (within 0.8
+  disc radius), or on a group of them (closer than 2 radii), are taken out, and the group's
+  brightness is scaled to their light. A group behind the trees keeps its own.
+
+An earlier version fitted discs of the scene's own shape into the light still missing, one at a
+time. The reference's discs are wider and flatter than the scene's, so it left a ring of light
+around every lamp and filled it with more discs, crowding every bright lamp: fitting with the
+reference's disc avoids that.
 
 ## At runtime: `PhotoCityWorld.swift`
 
@@ -275,6 +376,47 @@ the road they fade out with the car, like its headlights.
 when Plovdiv is selected. They shorten the waits shown above. Switching one on also cuts any long
 wait already running down to a few seconds, so the effect shows at once.
 
+### Trees: `TreeSway.swift`
+
+The scene shader draws the tree layer over the tree-free photo, displaced; the displacement
+comes from a physical model, stepped at 240 Hz:
+
+- **Wind.** A mean speed, plus swells and lulls (Ornstein–Uhlenbeck, 5 s time scale, 30 % of the
+  mean) and turbulence (0.7 s, 15 %). It blows from left to right: the right tree gets everything
+  2 s after the left one. **Heavy rain** raises the mean by 15 % over about 8 s.
+- **Gusts.** Sudden surges on top, arriving at random (a Poisson process): every 30 s on average,
+  every 12 s in heavy rain. Each adds 30–60 % to the wind, comes in over 0.25–0.6 s, holds for
+  0.4–2.5 s and dies away over 2–5 s. Gusts that overlap add up to at most 70 %. The trees take
+  the push and rock back at their own pace.
+- **Increased wind** (an option, available when the selected scene has trees): the mean 30 % higher
+  on top of the rain's, gusts 30 % stronger (39–78 %) and twice as often (every 15 s, or 6 s in
+  heavy rain), overlapping up to 100 %. It eases in and out over about 8 s, like the rain's.
+- **Drag.** u·|u|, less the drag of the mean light wind, so in the photo's own wind the trees
+  stand as the photo has them. Heavy rain therefore leans them a little and sways them about a
+  third harder.
+- **Modes.** Each tree is damped oscillators driven by that drag: the whole tree (left 0.45 Hz,
+  right 0.38 Hz, damping 6 %: bare wood has little air damping), three limbs (0.9, 1.25,
+  1.7 Hz) with turbulence of their own, and two twig modes (3.1 and 4.3 Hz) on fast turbulence.
+- **Shape.** Every mode bends about the tree's anchor: the left tree beyond the left edge at
+  (−0.02, 0.62), the right one where its main limb leaves the frame at (1, 0.70). The whole tree
+  follows a cantilever's static deflection, s²(6 − 4s + s²)/3 with s the distance from the anchor
+  over the tree's reach (0.68 and 0.85 photo heights); limbs bend from a quarter of the reach out,
+  twigs as s³. The limbs share the crown by direction from the anchor; the twig modes by a fixed
+  fine noise, so neighbouring twigs move out of step. Points move sideways about the anchor.
+
+Every light in the scene (lamps, cars, police) is in the city, behind the trees: each bokeh disc
+is darkened, pixel by pixel, by the trees' sharp matte (the background's alpha) where they have
+swayed to. A branch cuts its own silhouette out of the disc, as the out-of-focus photo shows,
+rather than the lens-blurred smudge the scene draws it as, and the cut moves as the branch sways.
+About 25 lamps are behind the branches, 9 of them behind solid wood.
+
+In light rain the right tree's crown moves about 4.5 px RMS (of the 1280 px photo), and a gust
+pushes it about 25 px; in heavy rain about 6.5 px, and up to about 45 px when a gust lands on a
+swell. With **Increased wind**, about 10 px and up to about 70 px in light rain; about 15 px and
+up to about 75 px in heavy rain (the trees also lean 7 and 14 px further). The model runs 30 s
+before the first frame,
+so the trees are already moving when the screen saver appears.
+
 ### Start-up
 
 Before the first frame, the world runs 60 s of traffic in 0.1 s steps, so the roads are already
@@ -290,15 +432,18 @@ tifffile, Pillow).
 W=$(mktemp -d); T=tools/plovdiv
 py() { uv run --no-project --with numpy --with scipy --with scikit-image --with tifffile --with imagecodecs --with pillow python -I "$@"; }
 swiftc -O $T/convert.swift -o $W/convert && swiftc -O $T/pack.swift -o $W/pack
-$W/convert bg.jxl $W/bg_lin.tiff 3200 linear
-$W/convert reference.jxl $W/ref_lin.tiff 3200 linear
-$W/convert lights1.jxl $W/lights1_lin.tiff 3200 linear
-$W/convert lights2.jxl $W/lights2_lin.tiff 3200 linear
+$W/convert $T/bg.jxl $W/bg_lin.tiff 3200 linear
+$W/convert $T/reference.jxl $W/ref_lin.tiff 3200 linear
 py $T/analyze.py $W/bg_lin.tiff $W/ref_lin.tiff $W/out
-py $T/heatmaps.py $W/bg_lin.tiff $W/lights1_lin.tiff $W/lights2_lin.tiff $W/out/heatmaps.json $W/out/heatmaps.png
-py $T/export.py $W/out $W/ref_lin.tiff $W/bg_lin.tiff $W/out/heatmaps.json rain/PlovdivData.swift $W/plovdiv.raw 1920
-$W/pack $W/plovdiv.raw rain/Plovdiv.bgh
+py $T/export.py $W/out $W/ref_lin.tiff $W/bg_lin.tiff $T/heatmaps.json rain/PlovdivData.swift $W/plovdiv.raw 1920
+py $T/trees.py $W/bg_lin.tiff $W/trees
+$W/pack $W/trees/background.raw rain/Plovdiv.bgh
+$W/pack $W/trees/trees.raw rain/PlovdivTrees.bgh
+py $T/lamps.py $W/out $W/ref_lin.tiff $W/trees rain/PlovdivData.swift
 ```
+
+`trees.py` needs only the background, so the trees can be rebuilt on their own (the first
+`convert` and the last three lines). Its `background.raw` replaces `export.py`'s `plovdiv.raw`.
 
 `py` is a shell function rather than a variable because zsh doesn't word-split variables.
 

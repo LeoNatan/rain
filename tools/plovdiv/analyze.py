@@ -64,7 +64,7 @@ B = np.stack([ndi.gaussian_filter(ndi.grey_opening(ref[..., c], size=(45, 45)), 
 res = np.clip(ref - B, 0, None)
 R = res @ LUM
 Rs = ndi.gaussian_filter(R, 3)
-peaks = (Rs == ndi.maximum_filter(Rs, size=17)) & (Rs > 0.035)
+peaks = (Rs == ndi.maximum_filter(Rs, size=17)) & (Rs > 0.018)
 ys, xs = np.nonzero(peaks)
 print("raw peaks:", len(xs))
 
@@ -110,7 +110,7 @@ for x, y in zip(xs, ys):
     lum = float(rgb @ LUM)
     if lum <= 0: continue
     color = rgb / max(rgb.max(), 1e-6)
-    if color[0] < 0.45 * color[2] or lum < 0.03:          # sky-blue residue along sharp branches, not a lamp
+    if color[0] < 0.45 * color[2] or lum < 0.012:         # sky-blue residue along sharp branches, not a lamp
         continue
     if y / H < 0.38:                                       # nothing but sky (and branches) up there
         continue

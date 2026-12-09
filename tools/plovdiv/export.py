@@ -38,10 +38,17 @@ def disc(u, v):
     d = ref[y - 6:y + 7, x - 6:x + 7][core].mean(0) - bg[Y - 6:Y + 7, X - 6:X + 7][core].mean(0) / ratio
     return np.clip(d, 0, None)
 
+# A floodlight in the bushes at the bottom right glares straight at the camera. The reference
+# shows it as several overlapping discs, which one disc here can't be: it is left out, and
+# lamps.py finds those discs (trees.py takes it out of the background).
+# lamps.py then replaces these steady lamps altogether, and sets the flickering ones' brightness.
+FLOODLIGHT = (0.9443, 0.8994)
+
 rows = []
 for l in meta['lights']:
+    if np.hypot((l['u'] - FLOODLIGHT[0]) * W / H, l['v'] - FLOODLIGHT[1]) < 0.02: continue
     d = disc(l['u'], l['v'])
-    if d is None or float(d @ LUM) < 0.02: continue
+    if d is None or float(d @ LUM) < 0.012: continue
     c = d / float(d.max())
     inten = float(d.max()) * ratio / 0.72                  # bokehFragment: core = 0.72 × intensity × colour
     rows.append((l['u'], l['v'], inten, *c))
@@ -72,6 +79,9 @@ for lamps in groups.values():
     peaks = np.array([max(fl['peak'], 1e-3) for fl in lamps])
     for fl, pk in zip(lamps, peaks):
         inten = total * pk / peaks.sum() if mine else min(k * pk, cap)
+        # heatmaps.json, as rebuilt once the painted heatmaps were lost, keeps each lamp's
+        # brightness as it was measured then: the patches it was shared by are gone with them
+        inten = fl.get('intensity', inten)
         flickers.append((*fl['position'], float(inten), *fl['color']))
 rows = [r for i, r in enumerate(rows) if i not in taken]
 flickers.sort(key=lambda r: (r[1], r[0]))

@@ -32,6 +32,11 @@ struct RainUniforms {
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
     var n: SIMD4<Float> // display: EDR headroom (1 = SDR only), -, -, -
+    var o: SIMD4<Float> // trees (photo scenes): left tree's anchor (photo fractions), reach (photo heights), present
+    var p: SIMD4<Float> // right tree's, the same
+    var q: SIMD4<Float> // left tree's sway (photo heights): whole tree, three limbs
+    var r: SIMD4<Float> // right tree's, the same
+    var w: SIMD4<Float> // twigs: left tree's two modes, right tree's two
 }
 
 struct GPUDrop {
@@ -68,6 +73,9 @@ final class RainRenderer {
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
     private let hasPhoto: Bool
+    /// Photo scenes with trees: the trees, torn out of the photo, and their sway.
+    private let trees: MTLTexture?
+    private let treeSway: TreeSway?
     private let photoAspect: Float
     private let scaler: MPSImageBilinearScale
     private let dropBuffers: [MTLBuffer]
@@ -141,6 +149,9 @@ final class RainRenderer {
         didSet { (world as? PhotoCityWorld)?.increasedPatrol = increasedPatrol }
     }
 
+    /// Photo scenes with trees: stronger wind, more and stronger gusts (off by default, see RainOptions).
+    var increasedWind = false
+
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
     private static let streetShift: Float = 0.006   // far street (uv)
     private static let bokehShift: Float = 0.016    // out-of-focus lights
@@ -212,6 +223,8 @@ final class RainRenderer {
             loaded = Self.loadHDRPhoto(device: device, bundle: bundle, name: scene.photoCity!.photo)
         default:       loaded = nil
         }
+        let city = scene.photoCity
+        let treeTexture = city.flatMap { $0.trees.isEmpty ? nil : Self.loadHDRPhoto(device: device, bundle: bundle, name: $0.photo + "Trees") }
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
               let blankTexture = Self.placeholderTexture(device: device) else { return nil }
 
@@ -229,6 +242,8 @@ final class RainRenderer {
         self.panePipeline = paneP
         self.sampler = sampler
         self.photo = photoTexture
+        self.trees = treeTexture
+        self.treeSway = treeTexture != nil ? TreeSway(trees: city!.trees, seed: seed64 &* 0xD1B5_4A32_D192_ED03) : nil
         self.blank = blankTexture
         self.clock = NeonClock(device: device, seed: seed64 &* 0x2545_F491_4F6C_DD1D)
         self.hasPhoto = loaded != nil
@@ -312,7 +327,14 @@ final class RainRenderer {
             g: .zero,
             h: .zero,
             m: scene.shaderParams,
-            n: SIMD4(scene.usesHDR ? max(edrHeadroom, 1) : 1, 0, 0, 0))
+            n: SIMD4(scene.usesHDR ? max(edrHeadroom, 1) : 1, 0, 0, 0),
+            o: .zero, p: .zero, q: .zero, r: .zero, w: .zero)
+        if let treeSway {
+            treeSway.heavyRain = heavyRain
+            treeSway.increasedWind = increasedWind
+            treeSway.update(dt: dt)
+            (u.o, u.p, u.q, u.r, u.w) = treeSway.uniforms
+        }
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
         let lights = -cam * Self.bokehShift
@@ -392,6 +414,7 @@ final class RainRenderer {
                 enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 1 + i)
             }
             for i in 0..<3 { enc.setFragmentTexture(shapeLayers[i], index: 5 + i) }
+            enc.setFragmentTexture(trees ?? blank, index: 8)
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             if lightCount > 0 {
