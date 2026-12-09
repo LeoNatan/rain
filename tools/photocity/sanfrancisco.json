@@ -1,4 +1,5 @@
 {"name": "sanFrancisco", "background": "sf1/bg.tiff", "reference": "sf1/reference.tiff",
  "heatmaps": "sf1/heat", "work": "sf1/work", "swift": "sf1/SanFranciscoData.swift", "raw": "sf1/sf1.raw", "width": 1920,
  "sdr": false, "max_lights": 1400, "trail_level": 0.012,
- "landmarks": [{"name": "City Hall", "box": [0.379, 0.548, 0.392, 0.578], "boost": 2.5, "saturate": 1.6}]}
+ "landmarks": [{"name": "City Hall", "box": [0.352, 0.5396, 0.3671, 0.5738], "boost": 5.5, "saturate": 2.5},
+               {"name": "Bay Bridge", "box": [0.512, 0.485, 0.582, 0.515], "boost": 1.6, "saturate": 1.0}]}

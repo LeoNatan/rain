@@ -26,10 +26,14 @@ the same view, and what heatmaps.py read from its heatmaps. The config names eve
                 its colours saturated (`saturate` > 1) and its light boosted
 """
 import json, os, sys
-import numpy as np, tifffile
+import numpy as np, tifffile, cv2
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 from scipy.signal import fftconvolve
+from scipy.optimize import least_squares
+from scipy.spatial import cKDTree
+from skimage.segmentation import watershed
+from skimage.feature import peak_local_max
 
 cfg = json.load(open(sys.argv[1]))
 work = cfg['work']; os.makedirs(work, exist_ok=True)
@@ -171,6 +175,31 @@ if cfg.get('reference'):
     assert ref.shape[:2] == (H, W)
     Lr = ref @ LUM
 
+    # the disc: isolated discs (nothing within 110 px), each fitted with a flat disc and a
+    # logistic edge over the residual of a grey opening wider than any disc. A half-maximum
+    # radius over a narrower opening (as this step first did) eats the discs' edges.
+    B = ndi.gaussian_filter(ndi.grey_opening(Lr, size=(121, 121)), 10)
+    res = Lr - B
+    Rs = ndi.uniform_filter(res, 25)
+    pk = (Rs == ndi.maximum_filter(Rs, size=61)) & (Rs > 0.02)
+    pys, pxs = np.nonzero(pk)
+    pts = np.stack([pxs, pys], 1)
+    Yq, Xq = np.mgrid[-60:61, -60:61]
+    fits = []
+    for x, y in pts:
+        if x < 70 or y < 70 or x > W - 71 or y > H - 71 or y < 0.45 * H: continue
+        if np.sort(np.hypot(*(pts - [x, y]).T))[1] < 110: continue
+        patch = res[y - 60:y + 61, x - 60:x + 61]
+        def model(t):
+            cx, cy, R, w, a, c = t
+            return a / (1 + np.exp((np.hypot(Xq - cx, Yq - cy) - R) / w)) + c
+        t = least_squares(lambda t: (model(t) - patch).ravel(), [0, 0, 27, 3, float(patch[55:66, 55:66].mean()), 0],
+                          bounds=([-15, -15, 5, 0.3, 0, -1], [15, 15, 55, 15, 50, 1])).x
+        if t[3] < 2: fits.append([*t, x, y])   # a clean edge: nothing else overlapping it
+    fits = np.array(fits)
+    disc_ref, edge_ref = float(np.median(fits[:, 2])), float(np.median(fits[:, 3]))
+
+
     def small(a, f):
         h, w = a.shape[0] // f * f, a.shape[1] // f * f
         return a[:h, :w].reshape(h // f, f, w // f, f).mean((1, 3))
@@ -213,28 +242,37 @@ if cfg.get('reference'):
                 if sc > best[0]: best = (sc, s, dx * f, dy * f)
         print(f"  registration @1/{f}: ncc {best[0]:.4f} scale {best[1]:.4f} shift ({best[2]:.0f}, {best[3]:.0f}) px")
     _, S, DX, DY = best
-    def ref_to_bg(x, y): return S * (x - W / 2) + W / 2 + DX, S * (y - H / 2) + H / 2 + DY
+    # then a perspective transform (the photo's perspective may have been corrected, the
+    # reference's not): ECC on log luminance over the city, at a quarter of the size
+    f = 4
+    # the sharp photo blurred by the reference's own disc, so both show the same discs
+    rd = int(round(disc_ref)); kq = np.mgrid[-rd - 1:rd + 2, -rd - 1:rd + 2]
+    kdisc = np.clip(rd + 0.5 - np.hypot(kq[0], kq[1]), 0, 1); kdisc /= kdisc.sum()
+    sb = np.log(small(fftconvolve(L, kdisc, mode='same'), f) + 1e-3).astype(np.float32)
+    sr = np.log(small(Lr, f) + 1e-3).astype(np.float32)
+    D = np.diag([1 / f, 1 / f, 1])
+    Hs = np.array([[S, 0, (1 - S) * W / 2 + DX], [0, S, (1 - S) * H / 2 + DY], [0, 0, 1]])
+    mask = np.zeros(sb.shape, np.uint8); mask[int(0.42 * sb.shape[0]):int(0.95 * sb.shape[0]), 20:-20] = 1
+    warp_ = np.linalg.inv(D @ Hs @ np.linalg.inv(D)).astype(np.float32)        # bg → reference, at 1/f
+    cc, warp_ = cv2.findTransformECC(sb, sr, warp_, cv2.MOTION_HOMOGRAPHY,
+                                     (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 500, 1e-8), mask, 5)
+    HREF = np.linalg.inv(D) @ np.linalg.inv(warp_.astype(np.float64)) @ D       # reference px → bg px
+    HREF /= HREF[2, 2]
+    S = float(np.sqrt(abs(np.linalg.det(HREF[:2, :2]))))
+    print(f"  perspective: ecc {cc:.3f}, scale {S:.4f}, rotation {np.degrees(np.arctan2(HREF[1, 0], HREF[0, 0])):.2f}°")
+    def ref_to_bg(x, y):
+        p = cv2.perspectiveTransform(np.array([[[x, y]]], np.float64), HREF)[0, 0]
+        return float(p[0]), float(p[1])
+    # check: the isolated discs' centres, moved, against the sharp photo's bright lamps
+    tl = L - ndi.grey_opening(L, size=(13, 13))
+    lys, lxs = np.nonzero((tl == ndi.maximum_filter(tl, size=7)) & (tl > 0.05))
+    miss, _ = cKDTree(np.stack([lxs, lys], 1)).query(
+        cv2.perspectiveTransform((fits[:, 6:8] + fits[:, :2])[None].astype(np.float64), HREF)[0])
+    print(f"  isolated discs' centres to the nearest sharp lamp: median {np.median(miss):.1f} px")
+    disc_px, edge_px = disc_ref * S, edge_ref * S
+    print(f"  disc radius {disc_px:.1f} px (edge {edge_px:.1f} px) from {len(fits)} isolated discs")
+    json.dump(dict(reference_to_background=HREF.tolist()), open(os.path.join(work, 'registration.json'), 'w'), indent=1)
 
-    # discs: the residual over a grey opening wider than a disc
-    B = np.stack([ndi.gaussian_filter(ndi.grey_opening(ref[..., c], size=(45, 45)), 6) for c in range(3)], -1)
-    res = np.clip(ref - B, 0, None)
-    Rr = res @ LUM
-    Rs = ndi.gaussian_filter(Rr, 3)
-    pk = (Rs == ndi.maximum_filter(Rs, size=17)) & (Rs > 0.035)
-    rys, rxs = np.nonzero(pk)
-    order = np.argsort(-Rs[rys, rxs])
-    radii = []
-    for i in order[:400]:
-        x, y = rxs[i], rys[i]
-        if x < 40 or y < 40 or x > W - 41 or y > H - 41: continue
-        if np.sort(np.hypot(rxs - x, rys - y))[1] < 45: continue
-        q = np.mgrid[-30:31, -30:31]; rr = np.hypot(q[0], q[1])
-        patch = Rr[y - 30:y + 31, x - 30:x + 31]
-        prof = np.array([patch[(rr >= r - 0.5) & (rr < r + 0.5)].mean() for r in range(30)])
-        below = np.nonzero(prof < prof[0] * 0.5)[0]
-        if len(below): radii.append(below[0])
-    disc_px = float(np.median(radii)) * S
-    print(f"  disc radius ≈ {disc_px:.1f} px from {len(radii)} isolated discs")
 else:
     disc_px = cfg['disc_radius'] * H
 
@@ -273,56 +311,6 @@ area = np.pi * disc_px ** 2
 boxes = [(lm, [lm['box'][0] * W, lm['box'][1] * H, lm['box'][2] * W, lm['box'][3] * H]) for lm in cfg.get('landmarks', [])]
 in_box = lambda x, y: any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for _, b in boxes)
 
-if ref is not None:
-    # every lamp the reference shows, measured against the background it will be drawn on.
-    # The reference may clip (an SDR file): there the sharp photo's flux, scaled by how the two
-    # agree on lamps that did not clip, takes over.
-    blurred_first = lens_blur(np.minimum(remove_cores(bg, [(p['x'], p['y']) for p in sharp]), 1.2 * np.percentile(L, 99.9)), disc_px)
-    mid = (slice(int(H * 0.05), int(H * 0.4)), slice(int(W * 0.25), int(W * 0.7)))
-    # reference pixels → bg grid, to compare like with like
-    gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
-    rx_ = (gx - DX - W / 2) / S + W / 2; ry_ = (gy - DY - H / 2) / S + H / 2
-    ref_on_bg = np.stack([ndi.map_coordinates(ref[..., c], [ry_, rx_], order=1, mode='nearest') for c in range(3)], -1)
-    # check image: the reference, moved onto the background, in a checkerboard with it
-    cb = ((gy // 160 + gx // 160) % 2).astype(bool)[..., None]
-    preview(np.where(cb, ref_on_bg * 1.7, np.minimum(bg, 1.5)), 'registration.png', gain=1.3)
-    ratio = float(np.median((blurred_first[mid] @ LUM) / np.maximum(ref_on_bg[mid] @ LUM, 1e-4)))
-    print(f"  background / reference exposure: {ratio:.3f}")
-    core6 = np.hypot(*np.mgrid[-6:7, -6:7]) <= 6
-    sharp_xy = np.array([(p['x'], p['y']) for p in sharp], np.float32)
-    lights = []
-    for x, y in zip(rxs, rys):
-        if x < 8 or y < 8 or x > W - 9 or y > H - 9: continue
-        bx, by = ref_to_bg(float(x), float(y))
-        X, Y = int(round(bx)), int(round(by))
-        if X < 8 or Y < 8 or X > W - 9 or Y > H - 9 or Y < 0.3 * H: continue
-        if near[Y, X] or in_box(X, Y): continue        # passing cars on the near road; landmarks are done below
-        rcore = ref[y - 6:y + 7, x - 6:x + 7][core6].mean(0)
-        d = rcore * ratio - blurred_first[Y - 6:Y + 7, X - 6:X + 7][core6].mean(0)
-        d = np.clip(d, 0, None)
-        if float(d @ LUM) < 0.02 * ratio: continue
-        c = d / max(float(d.max()), 1e-6)
-        if c[0] < 0.45 * c[2]: continue
-        lights.append(dict(x=X, y=Y, i=float(d.max()) / 0.72, color=c, clipped=bool(rcore.max() > 0.95)))
-    # the sharp lamps under each disc: their summed flux
-    for l in lights:
-        dd = np.hypot(sharp_xy[:, 0] - l['x'], sharp_xy[:, 1] - l['y'])
-        near_sharp = np.nonzero(dd < disc_px * 0.8)[0]
-        l['flux'] = float(sum(sharp[i]['flux'] for i in near_sharp))
-        if len(near_sharp):
-            rgb = sum(np.array(sharp[i]['color']) * sharp[i]['flux'] for i in near_sharp)
-            l['sharp_color'] = rgb / max(float(rgb.max()), 1e-6)
-    ok = [l for l in lights if not l['clipped'] and l['flux'] > 0]
-    k = float(np.median([l['i'] / l['flux'] for l in ok])) if ok else 1 / area
-    agree = np.corrcoef(np.log([l['i'] for l in ok]), np.log([l['flux'] for l in ok]))[0, 1] if len(ok) > 2 else 0
-    print(f"  {len(lights)} discs, {sum(l['clipped'] for l in lights)} clipped in the reference; "
-          f"intensity = {k * area:.3f} × flux / disc area (log correlation {agree:.2f} over {len(ok)} unclipped)")
-    for l in lights:
-        if l['clipped'] and l['flux'] > 0:
-            l['i'] = max(l['i'], k * l['flux'])
-            if 'sharp_color' in l: l['color'] = l['sharp_color']
-    scale = k * area
-
 def sharp_discs(exclude):
     """Discs from the sharp photo's lamps, brightest first, away from `exclude` (discs already
     placed). Lamps closer than 0.6 disc radii merge into one disc, as the lens would show them."""
@@ -346,14 +334,81 @@ def sharp_discs(exclude):
     return lights
 
 if ref is not None:
-    # past the reference's own discs, the sharp photo's next brightest lamps, up to max_lights
-    extra = sharp_discs([(l['x'], l['y']) for l in lights])
-    print(f"  {len(extra)} more lamps in the sharp photo away from the reference's discs")
-    lights += extra
+    # The lamps are the reference's light, taken apart into its discs (as tools/plovdiv/lamps.py):
+    #  • the light the reference has over the lamp-free, lens-blurred background (every point
+    #    light of the sharp photo out of it), on the background's pixels, at its exposure (the
+    #    open sky's median ratio)
+    #  • less the haze: wider than a disc (grey opening 3 disc radii, smoothed over 3.6), the
+    #    city's own glow rather than lamps
+    #  • deconvolved (Richardson-Lucy, 80 rounds) with the reference's disc as measured (flat,
+    #    logistic edge): one point for a lone lamp, several for a cluster, a scatter of faint
+    #    ones over the far city
+    #  • cut into lamps (a watershed around each peak, 0.35 disc radii apart at least): a lamp's
+    #    light is the sum in its basin, made the scene's intensity through the scene's disc
+    #    (bokehFragment: core 0.72, brighter towards the rim), its colour the reference's under it
+    # Left alone: the top 30 % (sky), near roads (cars caught passing), landmark boxes (done
+    # below), lamps fainter than the city's background and sky-blue light.
+    lamp_free = lens_blur(np.minimum(remove_cores(bg, [(p['x'], p['y']) for p in sharp], bright=True), 1.2), disc_px)
+    ref_on_bg = cv2.warpPerspective(ref, HREF, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    mid = (slice(int(H * 0.05), int(H * 0.4)), slice(int(W * 0.25), int(W * 0.7)))
+    ratio = float(np.median((lamp_free[mid] @ LUM) / np.maximum(ref_on_bg[mid] @ LUM, 1e-4)))
+    print(f"  background / reference exposure: {ratio:.3f}")
+    gy, gx = np.mgrid[0:H, 0:W]
+    cb = ((gy // 160 + gx // 160) % 2).astype(bool)[..., None]
+    preview(np.where(cb, ref_on_bg * ratio, np.minimum(bg, 1.5)), 'registration.png', gain=3)
+    light = ref_on_bg * ratio - lamp_free
+    hz = int(3 * disc_px) | 1
+    haze = np.stack([ndi.uniform_filter(ndi.grey_opening(light[..., c], size=(hz, hz)), int(3.6 * disc_px) | 1)
+                     for c in range(3)], -1)
+    light = np.clip(light - haze, 0, None)
+    open_ = (gy >= 0.3 * H) & ~ndi.binary_dilation(near, iterations=int(disc_px))
+    for _, (x0, y0, x1, y1) in boxes:
+        open_[int(y0):int(y1) + 1, int(x0):int(x1) + 1] = False
+    data = (light @ LUM) * open_
+    R = int(disc_px + 6 * edge_px) + 2
+    yk, xk = np.mgrid[-R:R + 1, -R:R + 1]
+    psf = 1 / (1 + np.exp((np.hypot(xk, yk) - disc_px) / max(edge_px, 0.5))); psf = (psf / psf.sum()).astype(np.float32)
+    est = np.full_like(data, data.mean() + 1e-6)
+    for _ in range(80):
+        est *= fftconvolve(data / np.maximum(fftconvolve(est, psf, mode='same'), 1e-6), psf[::-1, ::-1], mode='same')
+        est *= open_
+    smooth = ndi.gaussian_filter(est, 0.17 * disc_px)
+    pks = peak_local_max(smooth, min_distance=max(int(0.35 * disc_px), 1), threshold_abs=1e-5, exclude_border=False)
+    markers = np.zeros((H, W), int); markers[pks[:, 0], pks[:, 1]] = np.arange(1, len(pks) + 1)
+    basins = watershed(-smooth, markers, mask=est > 1e-6)
+    ids = np.arange(1, len(pks) + 1)
+    mass, centres = ndi.sum(est, basins, ids), ndi.center_of_mass(est, basins, ids)
+    kd = np.hypot(*np.mgrid[-int(disc_px) - 2:int(disc_px) + 3, -int(disc_px) - 2:int(disc_px) + 3]) / disc_px
+    per_intensity = float((np.clip((1.035 - kd) / 0.07, 0, 1) * (0.72 + np.clip((kd - 0.55) / 0.42, 0, 1) * 0.55)).sum())
+    # the faintest lamp kept: as bright as the city's background (its median), as for Plovdiv
+    # (0.03 there): fainter than that, a disc doesn't show against the city
+    floor = float(np.median((lamp_free @ LUM)[int(0.55 * H):int(0.9 * H)]))
+    lights, blue = [], 0
+    for m, (y, x) in zip(mass, centres):
+        lum = m / per_intensity
+        if lum < floor: continue
+        yi, xi = int(round(y)), int(round(x))
+        y0, x0 = max(yi - R, 0), max(xi - R, 0)
+        p = light[y0:yi + R + 1, x0:xi + R + 1]
+        q = psf[R - (yi - y0):R - (yi - y0) + p.shape[0], R - (xi - x0):R - (xi - x0) + p.shape[1]]
+        col = (p * q[..., None]).sum((0, 1)); col = col / max(float(col.max()), 1e-6)
+        if col[0] < 0.45 * col[2]: blue += 1; continue
+        lights.append(dict(x=int(round(x)), y=int(round(y)), i=lum / max(float(col @ LUM), 1e-3), color=col))
+    print(f"  {len(lights)} lamps from the reference's light, as bright as the city's background ({floor:.4f}) or brighter "
+          f"({blue} sky-blue left out)")
+    # the sharp photo's flux → disc intensity, for the landmarks: each lamp's light against the
+    # summed flux of the sharp lamps under it (within 0.8 disc radii)
+    sxy = np.array([(p['x'], p['y']) for p in sharp], np.float32); st = cKDTree(sxy)
+    pairs = []
+    for l in lights:
+        under = st.query_ball_point((l['x'], l['y']), 0.8 * disc_px)
+        if under: pairs.append((l['i'] * float(l['color'] @ LUM), sum(sharp[j]['flux'] for j in under)))
+    scale = float(np.median([a / b for a, b in pairs])) * area if pairs else cfg.get('intensity_scale', 10.0)
+    print(f"  intensity = {scale:.2f} × flux / disc area (median over {len(pairs)} lamps)")
 else:
     scale = cfg['intensity_scale']
     lights = sharp_discs([])
-lights = [l for l in lights if l['i'] > 0.02]
+if ref is None: lights = [l for l in lights if l['i'] > 0.02]    # with a reference, the floor above
 
 # landmarks: the lit structure itself, on a grid, saturated and boosted
 marks = []
@@ -390,7 +445,7 @@ print(f"lights: {len(lights)} lamps + {len(marks)} landmark discs; intensity 50/
 groups = {}
 for fl in heat['flickers']: groups.setdefault(fl['group'], []).append(fl)
 flick, steady = [], list(range(len(lights)))
-reach = 1.3 * disc_px
+reach = (0.8 if ref is not None else 1.3) * disc_px    # the reference's lamps are dense: only those on the patch
 for lamps in groups.values():
     mine = [i for i in steady if any(np.hypot(lights[i]['x'] - fl['position'][0] * W, lights[i]['y'] - fl['position'][1] * H) <= reach for fl in lamps)]
     if mine:
@@ -406,9 +461,12 @@ for lamps in groups.values():
 steady_l = [lights[i] for i in steady]
 
 # background: every drawn lamp out, the landmarks' own pixels stay (their discs add to them)
-clean = remove_cores(bg, [(l['x'], l['y']) for l in steady_l + flick], bright=True)
-clean = np.minimum(clean, 1.2)
-blurred = lens_blur(clean, disc_px)
+if ref is not None:
+    blurred = lamp_free                      # every point light out: the reference's light is the lamps
+else:
+    clean = remove_cores(bg, [(l['x'], l['y']) for l in steady_l + flick], bright=True)
+    clean = np.minimum(clean, 1.2)
+    blurred = lens_blur(clean, disc_px)
 preview(blurred, 'background_preview.png')
 
 # check image: every disc on the blurred background

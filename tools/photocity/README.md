@@ -6,12 +6,38 @@ data. Plovdiv's runtime is shared with these scenes in `rain/PhotoCityWorld.swif
 
 | Scene | Photograph | Reference | Heatmaps |
 | --- | --- | --- | --- |
-| San Francisco (`sanfrancisco.json`) | `SF1/bg.jxl`: HDR (P3, PQ), 4928 × 3264 | `SF1/reference.heic`: SDR, zoomed ~4.5 % against the photo | `SF1/lights1.jxl`, `lights2.jxl` |
+| San Francisco (`sanfrancisco.json`) | `sanfrancisco/bg.jxl`: HDR (BT.2100 PQ), 4653 × 3082, perspective corrected (horizon level), exposed darker than the first one | `sanfrancisco/reference.jxl`: HDR (BT.2100 PQ), 4490 × 2974, the same out-of-focus shot as before | `sanfrancisco/heat/`, rebased (`rebase.py`): the painted `lights1.jxl`, `lights2.jxl` are lost |
 | Golden Gate (`goldengate.json`) | `SF2/bg.heic`: SDR, 4928 × 3264 | none | `SF2/lights1.jxl`, `lights2.jxl` |
 
 Outputs, in `rain/`: `SanFranciscoData.swift` / `GoldenGateData.swift` (lamps, flickering lamps,
 roads, stops), and `SanFrancisco.bgh` / `GoldenGate.bgh` (the lens-blurred background, linear
 half floats, LZFSE, the same format as `Plovdiv.bgh`).
+
+## Rebase: `rebase.py <old Data.swift> <new bg.tiff> <out_dir> [<config.json>]`
+
+San Francisco's photo was replaced by another of the same view: a shorter, darker exposure (no
+light trails: one car caught on the hairpin), its perspective corrected so the horizon is level,
+cropped. The heatmaps painted over the first photo are gone, so what the old scene's data kept of
+them is moved onto the new photo:
+
+1. **Registration.** The old scene's lamps are matched to the new photo's point lights (13 × 13
+   top-hat peaks, the 4000 brightest): first a scale and a shift (both drawn as blobs at a quarter
+   of the size, every scale from 1.0 to 1.25, the shift from an FFT cross-correlation), then a
+   perspective transform (homography), refined on nearest neighbours closer and closer (RANSAC,
+   3 px), and fitted at last by least squares on the 349 pairs within 1.5 px. Not every old lamp
+   is a point of the new photo (many were discs found in the reference, or merged lamps): a third
+   of them land within 2 px, and those that pair up leave no drift anywhere in the frame (mean
+   residual under 0.2 px on either side). It comes out at a 1.12 magnification and a 1.5°
+   rotation: the straightened horizon.
+2. **The data, moved:** road centre lines (a near road's width scaled with the photo around it),
+   the flickering lamps (those closer than 30 px make one group, as a painted patch did: 37 lamps
+   in 15 groups), the 10 traffic lights. With the config, its landmark boxes are printed, moved.
+3. **Written** as `heatmaps.py` writes them, so `scene.py` reads them as it always did:
+   `heatmaps.json`, `near_roads.png` (near roads at their width, grown by 6 px) and `roads.png`
+   (every road, a 12 px brush line, grown by 10 px). Check image: `rebase.png`.
+
+The result is in `sanfrancisco/heat/`, and it is San Francisco's heatmaps from now on: the old data
+it was taken from has been replaced.
 
 ## Heatmaps: `heatmaps.py`
 
@@ -57,11 +83,12 @@ Outputs: `heatmaps.json`, `heatmaps.png` (for checking), plus two masks for trai
 
 ### 1. Long-exposure light trails
 
-Both photos are long exposures, so the roads carry streaks of passing cars. The animated cars
+Both photos were long exposures, so the roads carry streaks of passing cars (San Francisco's new
+photo has one car, on the hairpin, which goes the same way). The animated cars
 replace them, so they come out of the photo.
 
 - **Near roads:** everything on the road that burns well above its asphalt is trail. The
-  threshold is 5× the road's darkest tenth, or `trail_level` (0.06; 0.012 for the darker SF1),
+  threshold is 5× the road's darkest tenth, or `trail_level` (0.06; 0.012 for the darker San Francisco),
   whichever is higher. A trail pixel takes the median of the road's untouched pixels within
   about 100 px, so the road stays lit by its street lamps as it was.
 - **Other roads:** only streaks go. A streak is a bright line (above 6× the local road surface,
@@ -86,17 +113,36 @@ radius-4 window: the flux that an out-of-focus lens spreads over a disc.
 
 **With a reference (San Francisco):**
 
-- **Registration:** the reference is lined up with the photo by scale and shift. Every scale from
-  0.90 to 1.10 is tried at 1/8 size, with the shift taken from an FFT cross-correlation, then
-  refined at 1/4 and 1/2. Here it comes out at scale 0.955, shift (51, 23) px at 3200 px.
-  Check image: `work/registration.png`, a checkerboard of the two.
-- **Discs:** found in the reference as for Plovdiv. Each one's intensity is the reference core
-  minus the background it will be drawn on.
-- **Disc radius:** 20 px at 3200, 0.00947 of the height.
-- **Dropped discs:** those on near roads. A passing car was caught on the hairpin in the
-  reference.
-- **Clipped discs:** the reference is SDR, so about 55 of ~715 discs clip. Those take the sharp
-  photo's flux × the median intensity/flux ratio of the unclipped discs, and their colour.
+- **Exposure:** the new photo is exposed darker than the first (its city's median is under a
+  third of the old one's), on purpose: it is used as it is, and the lamps, measured against it,
+  come out as dark as it is.
+- **Disc:** first, in the reference alone. Isolated discs (nothing within 110 px) are fitted with
+  a flat disc and a logistic edge over the residual of a 121 px grey opening; the clean ones (edge
+  narrower than 2 px) give the radius: 31.2 px at 3200 (edge 1.3 px), 0.0147 of the height. The
+  first version took the half-maximum radius over a 45 px opening, narrower than the disc, which
+  ate the discs' edges: 20 px, 0.00947. The discs were a third too small.
+- **Registration:** a scale and a shift first (every scale from 0.90 to 1.10 at 1/8 size, the
+  shift from an FFT cross-correlation, refined at 1/4 and 1/2), then a perspective transform
+  (homography, ECC on log luminance over the city at 1/4 size) against the sharp photo blurred by
+  the reference's own disc, so both show the same discs. Here it comes out at a scale of 1.012 and
+  a 0.17° rotation, ECC 0.93; the isolated discs' centres land a median 3.0 px from a sharp lamp.
+  Check images: `work/registration.png` (a checkerboard of the two) and `work/registration.json`.
+- **Lamps:** the reference's light, taken apart into its discs, as Plovdiv's `lamps.py`:
+  - the light the reference has over the lamp-free, lens-blurred background (every point light of
+    the sharp photo out of it), on the photo's pixels, at its exposure (the open sky's median
+    ratio);
+  - less the haze: wider than a disc (grey opening 3 disc radii, smoothed over 3.6);
+  - deconvolved (Richardson–Lucy, 80 rounds) with the measured disc: one point for a lone lamp,
+    several for a cluster, a scatter of faint ones over the far city;
+  - cut into lamps: a watershed around each peak, 0.35 disc radii apart at least. A lamp's light
+    is the sum in its basin, made the scene's intensity through the scene's own disc; its colour
+    is the reference's under it.
+  - Left alone: the top 30 % (sky), the near roads (a car was caught on the hairpin in the
+    reference too), the landmark boxes, sky-blue light (most of it sky: the reference was taken
+    at a brighter dusk), and lamps fainter than the city's background (its median: 0.0039 here;
+    for Plovdiv the same rule gives its 0.03).
+  - 504 lamps. The landmarks' intensity scale is measured against them: each lamp's light against
+    the summed flux of the sharp lamps under it, median 0.79 × flux / disc area.
 
 **Without a reference (Golden Gate):**
 
@@ -111,24 +157,27 @@ The sharp photo's top-hat is sampled on a grid of 0.55 disc radii. Cells with at
 the brightest cell's light become discs, with their colour saturated (`saturate`, an exponent) and
 their light multiplied by `boost`.
 
-- **City Hall** (pride lighting, cyan and magenta here): 11 discs, ×2.5, saturation 1.6.
+- **City Hall** (pride lighting: a rainbow band under a blue dome): 6 discs, ×5.5, saturation 2.5.
+  Its discs overlap heavily, so they need more saturation than they would alone.
+- **Bay Bridge** (the western span's white towers and cables, behind downtown): 26 discs, ×1.6,
+  saturation 1.
 - **Golden Gate Bridge** (deck lamps and the floodlit towers): 24 discs, ×1.6, saturation 1.2.
 
 **Light budget and background:**
 
-- **San Francisco** draws up to 1,400 lamps: the reference's ~715 discs first, then the sharp
-  photo's brightest lamps away from them (lamps within 0.6 disc radii merged, intensity = the
-  same flux scale).
+- **San Francisco** draws its 504 lamps and 32 landmark discs. (Its first version drew 1,400: the
+  reference's discs, then the sharp photo's brightest lamps to fill a budget.)
 - **Golden Gate** draws its 700 brightest lamps.
 - **Background:** loses the cores of every drawn lamp and of every other bright lamp (0.08 over
   its surroundings and 0.25 overall, as for Plovdiv), so the blur bakes no discs of its own into
-  it. Only faint lamps stay, as glow. Landmark boxes keep their pixels.
-- **Per frame:** San Francisco draws about 1,500 lights with traffic, Golden Gate about 760, so
-  the renderer and scene emitter allow 2,048 (each disc is a ~40 × 40 px quad on a 1800 px tall
-  screen).
+  it. Only faint lamps stay, as glow. Landmark boxes keep their pixels. With a reference, every
+  point light of the sharp photo goes: the reference's light is the lamps.
+- **Per frame:** San Francisco draws about 650 lights with traffic, Golden Gate about 760; the
+  renderer and scene emitter allow 2,048. San Francisco's discs are bigger now (a ~60 × 60 px
+  quad on a 1800 px tall screen), but there are far fewer of them.
 
-**Flickering lamps:** the drawn lamps within 1.3 disc radii of a green patch flicker. A patch with
-none gets its own lamp, from the sharp photo.
+**Flickering lamps:** the drawn lamps within 1.3 disc radii of a green patch flicker (0.8 with a
+reference: its lamps are dense). A patch with none gets its own lamp, from the sharp photo.
 
 Check image: `work/lights.png`.
 
@@ -143,8 +192,8 @@ mantissa bits dropped, as for Plovdiv.
 As for Plovdiv (see `tools/plovdiv/README.md`), with these additions:
 
 - **Per-scene settings** (`PhotoCity`): exposure (0.85 San Francisco, 0.8 Golden Gate), a lamp
-  level on top of it for the photo's own lamps (0.75 in San Francisco, whose 1,400 lamps read too
-  bright at full level; 1 elsewhere), and
+  level on top of it for the photo's own lamps (1 everywhere; it was 0.75 in San Francisco while
+  it drew 1,400 lamps), and
   horizon and depth span (0.50 and 0.55, span 0.35) for the perspective scale
   `s = max((y − horizon) / span, 0.08)`.
 - **Medium roads:** cruise at 0.015 · s per second with lanes 0.003 · s apart. A new car comes
@@ -177,6 +226,8 @@ As for Plovdiv (see `tools/plovdiv/README.md`), with these additions:
   - Plovdiv keeps its all-blue bar.
   - San Francisco's bar has red on the car's left and blue on its right, each a double flash in
     turn, plus a white flash from the middle of the bar between them (0.05 s, twice per 0.8 s).
+  - San Francisco's strobes are 1.3× as bright as the others' (`strobeLevel`): its photo is darker,
+    and they stand out more against it.
   - The bar lies across the car, with its depth foreshortened by half.
   - City patrols pick streets and medium roads, weighted by length.
   - Both SF scenes have `patrol` 1.6: every wait for the next police car is divided by it. A
@@ -191,23 +242,26 @@ As for Plovdiv (see `tools/plovdiv/README.md`), with these additions:
 - no car crossed a stop line on red or red and amber (about 3100 crossings in San Francisco,
   1300 in Golden Gate);
 - every green wave converged within 5 minutes;
-- at most 1,500 lights in a frame (San Francisco).
+- at most 1,500 lights in a frame (San Francisco, as it was then).
 
 ## Run
 
 ```bash
 W=$(mktemp -d); T=$PWD/tools/photocity; P=$PWD/tools/plovdiv
-py() { uv run --no-project --with numpy --with scipy --with scikit-image --with tifffile --with imagecodecs --with pillow python -I "$@"; }
+py() { uv run --no-project --with numpy --with scipy --with scikit-image --with tifffile --with imagecodecs --with pillow --with opencv-python-headless python -I "$@"; }
 swiftc -O $P/convert.swift -o $W/convert && swiftc -O $P/pack.swift -o $W/pack
 mkdir -p $W/sf1 $W/sf2
-for f in bg reference lights1 lights2; do $W/convert SF1/$f.* $W/sf1/$f.tiff 3200 linear; done
+for f in bg reference; do $W/convert $T/sanfrancisco/$f.jxl $W/sf1/$f.tiff 3200 linear; done
+cp -R $T/sanfrancisco/heat $W/sf1/heat
 for f in bg lights1 lights2; do $W/convert SF2/$f.* $W/sf2/$f.tiff 3200 linear; done
-py $T/heatmaps.py $W/sf1/bg.tiff $W/sf1/lights1.tiff $W/sf1/lights2.tiff $W/sf1/heat
 py $T/heatmaps.py $W/sf2/bg.tiff $W/sf2/lights1.tiff $W/sf2/lights2.tiff $W/sf2/heat
 (cd $W && py $T/scene.py $T/sanfrancisco.json && py $T/scene.py $T/goldengate.json)
 cp $W/sf1/SanFranciscoData.swift $W/sf2/GoldenGateData.swift rain/
 $W/pack $W/sf1/sf1.raw rain/SanFrancisco.bgh && $W/pack $W/sf2/sf2.raw rain/GoldenGate.bgh
 ```
+
+San Francisco's heatmaps were made once, from the scene's old data, with
+`py $T/rebase.py <old SanFranciscoData.swift> $W/sf1/bg.tiff $T/sanfrancisco/heat $T/sanfrancisco.json`.
 
 `convert.swift` (Core Image, `.expandToHDR`) reads JXL and HEIC alike. Its GPU decode isn't
 bit-exact between runs, so a rebuilt background can differ from the committed one in its last

@@ -97,9 +97,9 @@ Dusk over Plovdiv from a wooded hillside, with Bunardzhik hill and its monument 
 ### San Francisco.
 Dusk over San Francisco from Twin Peaks: Market Street running straight into downtown, the Bay Bridge beyond, and the road curling around the summit right below you.
 
-- A photograph like Plovdiv, with its own out-of-focus twin for the lamps. City Hall glows in its pride colours, a little stronger than the camera caught them.
+- A photograph like Plovdiv, with its own out-of-focus twin for the lamps: every lamp, cluster and far scatter of light is taken from it, at the size its discs really have. City Hall glows in its pride colours and the Bay Bridge's lit towers shine white, both a little stronger than the camera caught them.
 - Market Street carries heavy traffic through five sets of lights, and the freeway towards the Bay Bridge medium traffic. Every set of lights runs its own signal, the American way (red, green, yellow, with no red and yellow before green), and the ones along one stretch settle into a green wave: each shifts its red a little until it turns green just as the cars from the previous one arrive.
-- Cars round the hairpin below the summit, its long-exposure light trails taken out of the photo.
+- Cars round the hairpin below the summit; the one the camera caught there is taken out of the photo.
 - The police here run red, blue and white, and come by 1.6 times as often as in Plovdiv; each patrol works its way down Market Street through the lights, so one is in view most of the time.
 - Everything else as in Plovdiv: flickering lamps, lawful traffic, the test switches, HDR highlights, a still camera.
 

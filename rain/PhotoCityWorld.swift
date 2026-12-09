@@ -48,6 +48,8 @@ struct PhotoCity {
     let redAmber: Bool
     /// Trees torn out of the photo (<name>Trees.bgh), swaying in the wind (TreeSway).
     var trees: [TreeSway.Tree] = []
+    /// The police strobes' brightness, on top of the usual (a darker photo wants more contrast).
+    var strobeLevel: Float = 1
 
     static let plovdiv = PhotoCity(photo: "Plovdiv", data: .plovdiv, exposure: 0.85, lampLevel: 1,
                                    horizon: 0.43, depthSpan: 0.35, police: .bulgarian, patrol: 1, redAmber: true,
@@ -57,8 +59,9 @@ struct PhotoCity {
                                        // the right one's main limb leaves the frame at the right edge
                                        TreeSway.Tree(anchor: SIMD2(1.0, 0.70), reach: 0.85, frequency: 0.38, delay: 2.0),
                                    ])
-    static let sanFrancisco = PhotoCity(photo: "SanFrancisco", data: .sanFrancisco, exposure: 0.85, lampLevel: 0.75,
-                                        horizon: 0.50, depthSpan: 0.35, police: .american, patrol: 1.6, redAmber: false)
+    static let sanFrancisco = PhotoCity(photo: "SanFrancisco", data: .sanFrancisco, exposure: 0.85, lampLevel: 1,
+                                        horizon: 0.50, depthSpan: 0.35, police: .american, patrol: 1.6, redAmber: false,
+                                        strobeLevel: 1.3)
     static let goldenGate = PhotoCity(photo: "GoldenGate", data: .goldenGate, exposure: 0.8, lampLevel: 1,
                                       horizon: 0.55, depthSpan: 0.35, police: .american, patrol: 1.6, redAmber: false)
 }
@@ -611,7 +614,7 @@ final class PhotoCityWorld: SceneWorld {
         let flash = { (start: Float) -> Bool in (t >= start && t < start + 0.07) || (t >= start + 0.13 && t < start + 0.20) }
         let roof = pos + SIMD2(0, -0.0035 * s)
         let pa = city.data.photoAspect
-        let strobe = max(power, 0.6) * 7 * fade
+        let strobe = max(power, 0.6) * 7 * fade * city.strobeLevel
         switch city.police {
         case .bulgarian:
             // all blue: a double flash on one side, then on the other
