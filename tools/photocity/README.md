@@ -7,7 +7,7 @@ data. Plovdiv's runtime is shared with these scenes in `rain/PhotoCityWorld.swif
 | Scene | Photograph | Reference | Heatmaps |
 | --- | --- | --- | --- |
 | San Francisco (`sanfrancisco.json`) | `sanfrancisco/bg.jxl`: HDR (BT.2100 PQ), 4653 × 3082, perspective corrected (horizon level), exposed darker than the first one | `sanfrancisco/reference.jxl`: HDR (BT.2100 PQ), 4490 × 2974, the same out-of-focus shot as before | `sanfrancisco/heat/`, rebased (`rebase.py`): the painted `lights1.jxl`, `lights2.jxl` are lost |
-| Golden Gate (`goldengate.json`) | `SF2/bg.heic`: SDR, 4928 × 3264 | none | `SF2/lights1.jxl`, `lights2.jxl` |
+| Golden Gate (`goldengate.json`) | `goldengate/bg.heic`: SDR, 4928 × 3264, exposed darker than the first one | none | `goldengate/heat/`, rebased (`rebase.py`): the painted `lights1.jxl`, `lights2.jxl` are lost |
 
 Outputs, in `rain/`: `SanFranciscoData.swift` / `GoldenGateData.swift` (lamps, flickering lamps,
 roads, stops), and `SanFrancisco.bgh` / `GoldenGate.bgh` (the lens-blurred background, linear
@@ -38,6 +38,10 @@ them is moved onto the new photo:
 
 The result is in `sanfrancisco/heat/`, and it is San Francisco's heatmaps from now on: the old data
 it was taken from has been replaced.
+
+Golden Gate's photo was replaced the same way, by a darker exposure of the same frame: it registers
+at a 4 px shift with no scale or rotation (500 pairs, 77 % of the old lamps within 2 px), and
+moves 16 roads, 18 flickering lamps in 5 groups and 8 stops. The result is in `goldengate/heat/`.
 
 ## Heatmaps: `heatmaps.py`
 
@@ -150,7 +154,13 @@ radius-4 window: the flux that an out-of-focus lens spreads over a disc.
 - Intensity = `intensity_scale` × flux / disc area. The scale, 9.99, was measured on San
   Francisco. The measurement is loose: the two photos agree only weakly lamp by lamp (log
   correlation ~0.2, since they were taken at different moments), and reruns gave 10–13.
-- The disc radius is San Francisco's (same camera, same spot).
+- The disc radius is San Francisco's first one, 0.00947 (same camera, same spot). It is the
+  half-maximum radius that undersized San Francisco's discs, kept: Golden Gate has no reference to
+  measure its own, and at San Francisco's 0.0147 its lamps merge into blobs and the bridge into 9
+  discs.
+- **Exposure:** the new photo is exposed darker than the first (its background a third as
+  bright), used as it is. Fewer lamp cores clip in it, so the lamps measure nearly as bright as
+  before (their total 14 % less) against a darker city.
 
 **Landmarks** (config `landmarks`): inside the box, lamps give way to the lit structure itself.
 The sharp photo's top-hat is sampled on a grid of 0.55 disc radii. Cells with at least a tenth of
@@ -161,7 +171,7 @@ their light multiplied by `boost`.
   Its discs overlap heavily, so they need more saturation than they would alone.
 - **Bay Bridge** (the western span's white towers and cables, behind downtown): 26 discs, ×1.6,
   saturation 1.
-- **Golden Gate Bridge** (deck lamps and the floodlit towers): 24 discs, ×1.6, saturation 1.2.
+- **Golden Gate Bridge** (deck lamps and the floodlit towers): 28 discs, ×1.6, saturation 1.2.
 
 **Light budget and background:**
 
@@ -253,15 +263,18 @@ swiftc -O $P/convert.swift -o $W/convert && swiftc -O $P/pack.swift -o $W/pack
 mkdir -p $W/sf1 $W/sf2
 for f in bg reference; do $W/convert $T/sanfrancisco/$f.jxl $W/sf1/$f.tiff 3200 linear; done
 cp -R $T/sanfrancisco/heat $W/sf1/heat
-for f in bg lights1 lights2; do $W/convert SF2/$f.* $W/sf2/$f.tiff 3200 linear; done
-py $T/heatmaps.py $W/sf2/bg.tiff $W/sf2/lights1.tiff $W/sf2/lights2.tiff $W/sf2/heat
+$W/convert $T/goldengate/bg.heic $W/sf2/bg.tiff 3200 linear
+cp -R $T/goldengate/heat $W/sf2/heat
 (cd $W && py $T/scene.py $T/sanfrancisco.json && py $T/scene.py $T/goldengate.json)
 cp $W/sf1/SanFranciscoData.swift $W/sf2/GoldenGateData.swift rain/
 $W/pack $W/sf1/sf1.raw rain/SanFrancisco.bgh && $W/pack $W/sf2/sf2.raw rain/GoldenGate.bgh
 ```
 
-San Francisco's heatmaps were made once, from the scene's old data, with
-`py $T/rebase.py <old SanFranciscoData.swift> $W/sf1/bg.tiff $T/sanfrancisco/heat $T/sanfrancisco.json`.
+The heatmaps were made once, from each scene's old data, with
+`py $T/rebase.py <old SanFranciscoData.swift> $W/sf1/bg.tiff $T/sanfrancisco/heat $T/sanfrancisco.json`
+and `py $T/rebase.py <old GoldenGateData.swift> $W/sf2/bg.tiff $T/goldengate/heat $T/goldengate.json`.
+Before that, they came from `heatmaps.py` and the painted layers:
+`py $T/heatmaps.py <bg.tiff> <lights1.tiff> <lights2.tiff> <out_dir>`.
 
 `convert.swift` (Core Image, `.expandToHDR`) reads JXL and HEIC alike. Its GPU decode isn't
 bit-exact between runs, so a rebuilt background can differ from the committed one in its last
