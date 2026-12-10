@@ -73,10 +73,13 @@ final class PhotoCityWorld: SceneWorld {
     private static let signalRed = SIMD3<Float>(1.0, 0.06, 0.03)
     private static let signalAmber = SIMD3<Float>(1.0, 0.55, 0.05)
     private static let signalGreen = SIMD3<Float>(0.15, 1.0, 0.55)
-    /// Pure blue, very bright: it is the green and red in a blue that turn it cyan and white
-    /// once the tone curve clips it, so they stay low and the brightness goes into blue.
-    private static let policeBlue = SIMD3<Float>(0.0, 0.045, 1.0)
-    private static let policeRed = SIMD3<Float>(1.0, 0.03, 0.02)
+    /// The strobes' LEDs as a camera's sensor sees them: a blue or a red LED registers in the other
+    /// channels too. With the strobes as bright as they are, every channel clips in the disc's
+    /// core, which goes whitish and hides what is behind it, as in a photo; the colour stays in
+    /// its rim and glow. (Pure primaries left the other channels to the lamps behind, whose
+    /// discs showed through the strobe's.)
+    private static let policeBlue = SIMD3<Float>(0.06, 0.30, 1.0)
+    private static let policeRed = SIMD3<Float>(1.0, 0.10, 0.05)
     private static let policeWhite = SIMD3<Float>(0.85, 0.9, 1.0)
 
     // MARK: - Types
@@ -614,7 +617,7 @@ final class PhotoCityWorld: SceneWorld {
         let flash = { (start: Float) -> Bool in (t >= start && t < start + 0.07) || (t >= start + 0.13 && t < start + 0.20) }
         let roof = pos + SIMD2(0, -0.0035 * s)
         let pa = city.data.photoAspect
-        let strobe = max(power, 0.6) * 7 * fade * city.strobeLevel
+        let strobe = max(power, 0.6) * 21 * fade * city.strobeLevel
         switch city.police {
         case .bulgarian:
             // all blue: a double flash on one side, then on the other

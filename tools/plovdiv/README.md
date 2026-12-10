@@ -266,6 +266,14 @@ reference's disc avoids that.
   white, then adds a hue-preserving shoulder up to the headroom. On an HDR display, lamps,
   headlights and police strobes therefore shine above the scene's white. On an SDR display the
   scene looks as it always did.
+- **Film colours** (an option, on by default, available in the photo scenes). On, the composite's
+  filmic curve (the Narkowicz fit of ACES, per channel, after ×1.1) is applied. It lifts the
+  mid-tones and compresses each channel on its own, so a strong blue gives way to its green: the
+  dusk sky turns cyan and the colours flatten. Off, the photo keeps its colours as shot: the
+  exposure is undone, everything up to 0.9 is left as it is, and above that the brightest channel
+  rolls off toward white (0.9 + 0.1·tanh), the others scaled with it, so hues hold. The HDR
+  shoulder above white works the same either way. The fogged glass still lifts the darks a
+  little. The other scenes always use the film curve: they were made for it.
 
 ### Flickering lamps
 
@@ -364,10 +372,13 @@ Police cars are ordinary cars and obey the same rules, including red lights. A p
 
 **Strobes.** The light bar runs a 0.8 s pattern. One side gives a double flash (0.07 s on, 0.06 s
 off, 0.07 s on), then the other side does the same 0.4 s later. Each police car has its own
-offset in that pattern, so two cars never flash in step. The strobes are pure blue
-(0, 0.045, 1): even a little green or red turns a blue this bright cyan or white once the tone
-curve clips it. They are drawn at 7× the brightness of a headlight at that spot (at least 4.2), so they
-outshine everything around them, and on an HDR display they go well above white. At the ends of
+offset in that pattern, so two cars never flash in step. The strobes' blue is (0.06, 0.30, 1),
+a blue LED as a camera's sensor sees it (San Francisco's red is (1, 0.10, 0.05)). They are drawn at
+21× the brightness of a headlight at that spot (at least 12.6), so every channel clips in the
+disc's core: it goes whitish and hides the lights behind it, as an overexposed light does in a
+photo, and the colour stays in its rim and glow. Pure primaries at 7× let the lamps' discs show
+through the strobe's (with Film colours on, the curve clips each channel on its own, and the
+lamps were left the other two). On an HDR display the strobes go well above white. At the ends of
 the road they fade out with the car, like its headlights.
 
 ### Test toggles

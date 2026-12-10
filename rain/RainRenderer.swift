@@ -31,7 +31,7 @@ struct RainUniforms {
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
-    var n: SIMD4<Float> // display: EDR headroom (1 = SDR only), -, -, -
+    var n: SIMD4<Float> // display: EDR headroom (1 = SDR only), film tone curve (1) or as shot (0), -, -
     var o: SIMD4<Float> // trees (photo scenes): left tree's anchor (photo fractions), reach (photo heights), present
     var p: SIMD4<Float> // right tree's, the same
     var q: SIMD4<Float> // left tree's sway (photo heights): whole tree, three limbs
@@ -151,6 +151,10 @@ final class RainRenderer {
 
     /// Photo scenes with trees: stronger wind, more and stronger gusts (off by default, see RainOptions).
     var increasedWind = false
+
+    /// Photo scenes: the film tone curve (ACES), or, when off, the photo's colours as shot (see the
+    /// composite). Other scenes always use the film curve: they were made for it.
+    var filmColours = true
 
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
     private static let streetShift: Float = 0.006   // far street (uv)
@@ -327,7 +331,7 @@ final class RainRenderer {
             g: .zero,
             h: .zero,
             m: scene.shaderParams,
-            n: SIMD4(scene.usesHDR ? max(edrHeadroom, 1) : 1, 0, 0, 0),
+            n: SIMD4(scene.usesHDR ? max(edrHeadroom, 1) : 1, scene.photoCity == nil || filmColours ? 1 : 0, 0, 0),
             o: .zero, p: .zero, q: .zero, r: .zero, w: .zero)
         if let treeSway {
             treeSway.heavyRain = heavyRain

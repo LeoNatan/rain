@@ -91,6 +91,7 @@ Dusk over Plovdiv from a wooded hillside, with Bunardzhik hill and its monument 
 - Now and then a police car passes with its blue lights flashing, often on the highway and once in a while on patrol in the city. On an HDR display the strobes flash far above everything else.
 - For testing, **Increased traffic** and **Increased patrol** in Options (available in the photo scenes) fill the roads and bring the police round far more often.
 - On an HDR display the lamps and headlights shine above the paper-white of the scene.
+- **Film colours** in Options (on by default, available in the photo scenes) gives the photo a filmic look: brighter mid-tones, a sky leaning toward cyan. Turned off, the photo keeps the colours it was shot with.
 - The two bare trees framing the view sway in the wind: the trees, their limbs and their twigs each move at their own pace, and now and then a sudden gust pushes them over, reaching the left tree first and the right one a moment later. With **Heavy rain** the wind picks up a little and the gusts come more than twice as often; **Increased wind** in Options makes it blow harder still, with stronger gusts twice as often.
 - The camera never drifts here: the view stays put, as from a window you are standing at.
 

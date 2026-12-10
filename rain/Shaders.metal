@@ -21,7 +21,7 @@ struct Uniforms {
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 photo scenes: Plovdiv, San Francisco, Golden Gate), shape-layer weights: sharp, soft, haze
-    float4 n; // display: EDR headroom (1 = SDR only), -, -, -
+    float4 n; // display: EDR headroom (1 = SDR only), film tone curve (1) or as shot (0), -, -
     float4 o; // trees (photo scenes): left tree's anchor (photo fractions), reach (photo heights), present
     float4 p; // right tree's, the same
     float4 q; // left tree's sway (photo heights): whole tree, three limbs
@@ -1020,8 +1020,21 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     if (isTraffic(U.m.x)) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
 
     // ── camera
-    float3 x = col * 1.1;
-    col = aces(x);
+    float3 x;
+    if (U.n.y > 0.5) {
+        x = col * 1.1;
+        col = aces(x);
+    } else {
+        // as shot (photo scenes): the photo's own levels, the scene's exposure undone, untouched
+        // up to 0.9; above it the brightest channel rolls off toward white, the others scaled
+        // with it, so a hue stays as it is
+        x = col / U.c.z;
+        float peak = max(x.r, max(x.g, x.b));
+        // (tanh's argument capped: with fast math it is NaN from about 44 on, a strobe's peak of 5.3,
+        // and the NaN came out black; tanh(10) is already 1 in float)
+        float rolled = peak > 0.9 ? 0.9 + 0.1 * tanh(min((peak - 0.9) / 0.1, 10.0)) : peak;
+        col = x * (rolled / max(peak, 1e-4));
+    }
     float headroom = U.n.x;
     if (headroom > 1.001) {
         // HDR display: unchanged up to SDR white, then a soft shoulder up to the headroom,

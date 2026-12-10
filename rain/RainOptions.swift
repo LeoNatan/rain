@@ -25,6 +25,7 @@ enum RainOptionKey {
     static let increasedTraffic = "IncreasedTraffic"
     static let increasedPatrol = "IncreasedPatrol"
     static let increasedWind = "IncreasedWind"
+    static let filmColours = "FilmColours"
     static let sound = "Sound"
 }
 
@@ -37,7 +38,7 @@ enum RainOptionNotification {
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
                        RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
                        RainOptionKey.increasedTraffic, RainOptionKey.increasedPatrol, RainOptionKey.increasedWind,
-                       RainOptionKey.sound]
+                       RainOptionKey.filmColours, RainOptionKey.sound]
     static func name(for key: String) -> String { prefix + key }
 }
 
@@ -51,6 +52,7 @@ enum RainOptions {
     private static let increasedTrafficKey = RainOptionKey.increasedTraffic
     private static let increasedPatrolKey = RainOptionKey.increasedPatrol
     private static let increasedWindKey = RainOptionKey.increasedWind
+    private static let filmColoursKey = RainOptionKey.filmColours
     private static let soundKey = RainOptionKey.sound
 
     private static var defaults: ScreenSaverDefaults? {
@@ -59,7 +61,7 @@ enum RainOptions {
         d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
                                 differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
                                 increasedTrafficKey: false, increasedPatrolKey: false, increasedWindKey: false,
-                                soundKey: true])
+                                filmColoursKey: true, soundKey: true])
         return d
     }
 
@@ -168,6 +170,17 @@ enum RainOptions {
             d.set(newValue, forKey: increasedWindKey)
             d.synchronize()
             broadcast(increasedWindKey)
+        }
+    }
+
+    /// Photo scenes: the film tone curve (ACES) on, or the photo's colours as shot (on by default).
+    static var filmColours: Bool {
+        get { defaults?.bool(forKey: filmColoursKey) ?? true }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: filmColoursKey)
+            d.synchronize()
+            broadcast(filmColoursKey)
         }
     }
 
@@ -400,6 +413,7 @@ enum RainStrings {
     static let increasedTraffic = "Increased traffic"
     static let increasedPatrol = "Increased patrol"
     static let increasedWind = "Increased wind"
+    static let filmColours = "Film colors"
 }
 
 /// Diagnostics: `log stream --predicate 'subsystem == "com.mariuszostrowski.Rain"' --level debug`
@@ -419,6 +433,7 @@ final class RainOptionsSheet: NSObject {
     private let trafficToggle = NSSwitch()
     private let patrolToggle = NSSwitch()
     private let windToggle = NSSwitch()
+    private let filmToggle = NSSwitch()
     private var photoCityLabels: [NSTextField] = []
     private var windLabel: NSTextField?
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -430,6 +445,7 @@ final class RainOptionsSheet: NSObject {
     var onIncreasedTrafficChange: (Bool) -> Void = { _ in }
     var onIncreasedPatrolChange: (Bool) -> Void = { _ in }
     var onIncreasedWindChange: (Bool) -> Void = { _ in }
+    var onFilmColoursChange: (Bool) -> Void = { _ in }
 
     /// A new sheet is made for every request (see `RainView.configureSheet`); the window is
     /// never released on close, so the host can't end up holding a dead one.
@@ -490,7 +506,11 @@ final class RainOptionsSheet: NSObject {
         patrolToggle.target = self
         patrolToggle.action = #selector(patrolToggled(_:))
         let patrolRow = row(RainStrings.increasedPatrol, patrolToggle)
-        photoCityLabels = [trafficRow, patrolRow].compactMap { $0.views.first as? NSTextField }
+        filmToggle.state = RainOptions.filmColours ? .on : .off
+        filmToggle.target = self
+        filmToggle.action = #selector(filmToggled(_:))
+        let filmRow = row(RainStrings.filmColours, filmToggle)
+        photoCityLabels = [trafficRow, patrolRow, filmRow].compactMap { $0.views.first as? NSTextField }
         windToggle.state = RainOptions.increasedWind ? .on : .off
         windToggle.target = self
         windToggle.action = #selector(windToggled(_:))
@@ -521,7 +541,7 @@ final class RainOptionsSheet: NSObject {
         separator.boxType = .separator
 
         let stack = NSStackView(views: [title, link, separator, sceneRow, trafficRow, patrolRow,
-                                        windRow, viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons])
+                                        windRow, filmRow, viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -530,7 +550,7 @@ final class RainOptionsSheet: NSObject {
         stack.setCustomSpacing(16, after: separator)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, trafficRow, patrolRow, windRow, viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons] {
+        for v in [separator, sceneRow, trafficRow, patrolRow, windRow, filmRow, viewsRow, heavyRow, soundRow, clockRow, stillRow, powerRow, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -568,6 +588,7 @@ final class RainOptionsSheet: NSObject {
         trafficToggle.state = RainOptions.increasedTraffic ? .on : .off
         patrolToggle.state = RainOptions.increasedPatrol ? .on : .off
         windToggle.state = RainOptions.increasedWind ? .on : .off
+        filmToggle.state = RainOptions.filmColours ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
         updatePhotoCityRows()
     }
@@ -577,6 +598,7 @@ final class RainOptionsSheet: NSObject {
         let on = RainOptions.scene.photoCity != nil
         trafficToggle.isEnabled = on
         patrolToggle.isEnabled = on
+        filmToggle.isEnabled = on
         for label in photoCityLabels { label.textColor = on ? .labelColor : .disabledControlTextColor }
         // the wind shows only in the trees
         let trees = !(RainOptions.scene.photoCity?.trees.isEmpty ?? true)
@@ -600,6 +622,12 @@ final class RainOptionsSheet: NSObject {
         let on = sender.state == .on
         RainOptions.increasedWind = on
         onIncreasedWindChange(on)
+    }
+
+    @objc private func filmToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.filmColours = on
+        onFilmColoursChange(on)
     }
 
     @objc private func heavyToggled(_ sender: NSSwitch) {
