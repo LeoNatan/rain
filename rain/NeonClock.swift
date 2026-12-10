@@ -11,7 +11,13 @@
 //  glow textures (tube core → wide haze); the shader only adds them up.
 //
 
+#if os(macOS)
 import AppKit
+private typealias PlatformFont = NSFont
+#else
+import UIKit
+private typealias PlatformFont = UIFont
+#endif
 import CoreText
 import Metal
 import MetalPerformanceShaders
@@ -127,7 +133,7 @@ final class NeonClock {
         let lit: Bool
     }
 
-    private static func line(_ text: String, _ font: NSFont) -> (CTLine, CGRect) {
+    private static func line(_ text: String, _ font: PlatformFont) -> (CTLine, CGRect) {
         let attributed = NSAttributedString(string: text, attributes: [
             .font: font,
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
@@ -160,7 +166,7 @@ final class NeonClock {
 
     private func rebuild(_ date: Date, _ commandBuffer: MTLCommandBuffer) {
         let ppu = Self.pixelsPerUnit
-        let font = NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize * ppu, weight: .thin)
+        let font = PlatformFont.monospacedDigitSystemFont(ofSize: Self.fontSize * ppu, weight: .thin)
         let parts = components(date)
 
         let (timeLine, tb) = Self.line(parts.time, font)
@@ -171,7 +177,7 @@ final class NeonClock {
         if let period = parts.period {
             let digitH = tb.height
             let tallest = max(Self.line(period.am, font).1.height, Self.line(period.pm, font).1.height, 1)
-            let symbolFont = NSFont.systemFont(ofSize: font.pointSize * 0.40 * digitH / tallest, weight: .thin)
+            let symbolFont = PlatformFont.systemFont(ofSize: font.pointSize * 0.40 * digitH / tallest, weight: .thin)
             let (amLine, amB) = Self.line(period.am, symbolFont)
             let (pmLine, pmB) = Self.line(period.pm, symbolFont)
             let stackW = max(amB.width, pmB.width)
@@ -223,7 +229,11 @@ final class NeonClock {
 
         let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: w, height: h, mipmapped: false)
         md.usage = [.shaderRead]
+        #if os(macOS)
         md.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        #else
+        md.storageMode = .shared
+        #endif
         guard let mask = device.makeTexture(descriptor: md) else { return }
         mask.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: rg, bytesPerRow: w * 2)
 

@@ -170,14 +170,19 @@ final class RainRenderer {
               let queue = device.makeCommandQueue() else { return nil }
         layer.device = device
         // HDR scenes render into an extended-range float layer; the others keep the 8-bit sRGB one
+        // (tvOS has no extended range: there, the float layer shows SDR, and the headroom stays 1)
         if scene.usesHDR {
             layer.pixelFormat = .rgba16Float
             layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            #if !os(tvOS)
             layer.wantsExtendedDynamicRangeContent = true
+            #endif
         } else {
             layer.pixelFormat = .bgra8Unorm_srgb
             layer.colorspace = nil
+            #if !os(tvOS)
             layer.wantsExtendedDynamicRangeContent = false
+            #endif
         }
 
         guard let library = Self.shaderLibrary(device: device, bundle: bundle) else { return nil }

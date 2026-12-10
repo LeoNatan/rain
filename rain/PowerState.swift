@@ -8,7 +8,9 @@
 //
 
 import Foundation
+#if os(macOS)
 import IOKit.ps
+#endif
 import Metal
 
 enum PowerState {
@@ -42,8 +44,12 @@ enum PowerState {
     static func invalidate() { checkedAt = -1_000 }
 
     private static func onBattery() -> Bool {
+        #if os(macOS)
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
         return (type as String) == kIOPSBatteryPowerValue
+        #else
+        return false                         // iPhone and iPad: Low Power Mode alone; Apple TV: always plugged in
+        #endif
     }
 }

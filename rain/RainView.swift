@@ -3,7 +3,10 @@
 //  rain
 //
 //  Screen saver entry point. Hosts a CAMetalLayer and drives RainRenderer.
+//  (macOS only: the iOS and tvOS app has its own, in RainApp.)
 //
+
+#if os(macOS)
 
 import ScreenSaver
 import QuartzCore
@@ -398,3 +401,5 @@ final class RainView: ScreenSaverView {
         return sheet.window
     }
 }
+
+#endif

@@ -2,15 +2,20 @@
 //  RainOptions.swift
 //  rain
 //
-//  User options (stored with ScreenSaverDefaults) and the Options sheet.
+//  User options (stored with ScreenSaverDefaults on macOS, in the app's own defaults on
+//  iOS and tvOS) and the Options sheet (macOS; the app has its own, in RainApp).
 //
 //  Strings are translated in code rather than in a string catalog: the saver
 //  runs inside Apple's legacyScreenSaver host, and a built-in table is the most
 //  dependable way to follow the user's language there.
 //
 
+#if os(macOS)
 import AppKit
 import ScreenSaver
+#else
+import Foundation
+#endif
 import notify
 import os
 
@@ -55,14 +60,26 @@ enum RainOptions {
     private static let filmColoursKey = RainOptionKey.filmColours
     private static let soundKey = RainOptionKey.sound
 
+    #if os(macOS)
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
+        register(d)
+        return d
+    }
+    #else
+    private static var defaults: UserDefaults? {
+        let d = UserDefaults.standard
+        register(d)
+        return d
+    }
+    #endif
+
+    private static func register(_ d: UserDefaults?) {
         d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
                                 differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
                                 increasedTrafficKey: false, increasedPatrolKey: false, increasedWindKey: false,
                                 filmColoursKey: true, soundKey: true])
-        return d
     }
 
     /// Drops this process's cached copy of the preferences and reloads them from
@@ -421,6 +438,7 @@ let rainLog = Logger(subsystem: "com.mariuszostrowski.Rain", category: "options"
 
 // MARK: - Options sheet
 
+#if os(macOS)
 final class RainOptionsSheet: NSObject {
 
     let window: NSWindow
@@ -699,3 +717,4 @@ final class RainOptionsSheet: NSObject {
         rainLog.debug("options sheet dismissed")
     }
 }
+#endif

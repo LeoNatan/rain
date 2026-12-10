@@ -9,11 +9,16 @@
 //  scheduled as a looping buffer, which repeats sample-accurately, unlike file playback.
 //  The rain never gets louder than it would be at a low system volume: above that, it is
 //  turned down by as many decibels as the system volume is turned up.
+//  iOS and tvOS: an ambient audio session (it mixes with other audio and keeps to the
+//  silent switch); the cap follows the session's output volume on iOS, and is left to
+//  the TV on tvOS.
 //
 
 import AVFoundation
+#if os(macOS)
 import CoreAudio
 import AudioToolbox
+#endif
 import os
 
 final class RainSound {
@@ -35,20 +40,42 @@ final class RainSound {
     private var timer: Timer?
     private var wanted = false
     private var heavy = false
+    #if os(macOS)
     private var outputDevice = AudioObjectID(kAudioObjectUnknown)
     private lazy var systemVolumeChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.capVolume() }
+    #elseif os(iOS)
+    private var volumeObservation: NSKeyValueObservation?
+    #endif
 
     private init() {
         // a new output device (headphones, AirPlay) stops the engine: start over on the new one
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                queue: .main) { [weak self] _ in self?.restart() }
+        #if os(macOS)
         var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
             self?.followOutputDevice()
         }
         followOutputDevice()
+        #else
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient)
+        // a call or an alarm stops the engine; pick the rain up again after it
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: session,
+                                               queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if raw == AVAudioSession.InterruptionType.ended.rawValue { self?.restart() }
+        }
+        #if os(iOS)
+        volumeObservation = session.observe(\.outputVolume) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.capVolume() }
+        }
+        capVolume()
+        #endif
+        #endif
     }
 
+    #if os(macOS)
     private static func address(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioDevicePropertyScopeOutput,
                                 element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
@@ -114,6 +141,17 @@ final class RainSound {
         }
         return nil
     }
+    #elseif os(iOS)
+    /// Turns the mixer down so that the rain is no louder than at `maxSystemVolume`.
+    private func capVolume() {
+        let volume = AVAudioSession.sharedInstance().outputVolume
+        let gain = volume > Self.maxSystemVolume ? Self.maxSystemVolume / volume : 1
+        if engine.mainMixerNode.outputVolume != gain {
+            engine.mainMixerNode.outputVolume = gain
+            rainLog.debug("rain sound: system volume \(volume, privacy: .public), gain \(gain, privacy: .public)")
+        }
+    }
+    #endif
 
     private func restart() {
         rainLog.info("rain sound: audio output changed")
@@ -138,6 +176,9 @@ final class RainSound {
         if playing {
             guard prepare(heavy) else { return }
             if !engine.isRunning {
+                #if !os(macOS)
+                try? AVAudioSession.sharedInstance().setActive(true)
+                #endif
                 do { try engine.start() } catch {
                     rainLog.error("rain sound: the audio engine will not start: \(error.localizedDescription, privacy: .public)")
                     return
@@ -210,6 +251,9 @@ final class RainSound {
         }
         if !wanted && players.isEmpty {
             engine.stop()
+            #if !os(macOS)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
             rainLog.info("rain sound: stopped")
         }
     }

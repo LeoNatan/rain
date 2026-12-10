@@ -165,6 +165,10 @@ Differences from an Xcode build:
 - The Command Line Tools have no Metal compiler, so `Shaders.metal` ships as source and is compiled the first time the screen saver starts (once per process). This adds a moment to that first start.
 - The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rain.saver` in Finder and choose **Open** once.
 
+### iPhone, iPad and Apple TV
+
+The **RainApp** scheme builds an app with the three cities: Plovdiv, San Francisco and Golden Gate (iOS 26, tvOS 26 or later). It opens on the city you last watched. Swipe to go to the next city (on Apple TV, swipe on the remote or click its left or right edge). Tap the scene to show the city's name and the **Settings** button (on Apple TV, click to open the settings in a sidebar titled with the city's name; Menu closes it): **Increased traffic**, **Increased patrol**, **Increased wind** (Plovdiv), **Film colours**, **Heavy rain** and **Sound**. The camera is always still and there is no clock. The rain is heard while the app is open, mixed with other audio and silenced by the silent switch, and the screen stays on. Apple TV shows the scenes in SDR; iPhone and iPad show the lamps in HDR, as on the Mac.
+
 ## Your own street
 
 By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural; Plovdiv, San Francisco and Golden Gate always show their own photographs.
