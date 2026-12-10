@@ -115,6 +115,16 @@ final class RainView: ScreenSaverView {
             selector: #selector(screenSaverWillStop(_:)),
             name: Notification.Name("com.apple.screensaver.willstop"),
             object: nil)
+        // Around the lock screen (waking to it, and a moment after unlocking), the host starts the
+        // screen saver in a window that is never shown, and nothing stops it or posts "will stop":
+        // it would draw, and the rain play, until the process goes away. No screen saver is on
+        // screen after an unlock, so an unlock stops a run, and a start right after one is refused.
+        // (The window can't tell: a real run's window doesn't report itself visible either.)
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(screenDidUnlock(_:)),
+            name: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil)
 
         // System Settings can run the options sheet and the preview in separate
         // legacyScreenSaver processes; preferences alone do not reach the live view.
@@ -167,6 +177,11 @@ final class RainView: ScreenSaverView {
 
     override func startAnimation() {
         super.startAnimation()
+        if !isPreview && CACurrentMediaTime() - Self.lastUnlockAt < Self.unlockQuiet {
+            rainLog.info("view \(self.logID, privacy: .public): start right after an unlock: ignored")
+            shutDown()
+            return
+        }
         // A fresh run makes an older instance stale only on the same display —
         // with several displays, each one has its own live instance. Not one from this
         // same activation: a preview from System Settings (it locks the screen) can get two
@@ -273,6 +288,18 @@ final class RainView: ScreenSaverView {
         renderer?.increasedWind = RainOptions.increasedWind
         renderer?.filmColours = RainOptions.filmColours
     }
+
+    @objc private func screenDidUnlock(_ note: Notification) {
+        guard !isPreview else { return }
+        Self.lastUnlockAt = CACurrentMediaTime()
+        rainLog.info("view \(self.logID, privacy: .public): screen unlocked\(self.halted ? "" : " while running: halting", privacy: .public)")
+        if !halted { shutDown() }
+    }
+
+    /// When the screen was last unlocked, and how long after that a start is taken as the host's
+    /// spurious one (it came 0.3 s after the unlock).
+    private static var lastUnlockAt: CFTimeInterval = -1_000
+    private static let unlockQuiet: CFTimeInterval = 2
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
     private func shutDown() {
