@@ -47,6 +47,7 @@ struct GPUDrop {
 struct GPUBokeh {
     var a: SIMD4<Float> // x, y, radius, intensity
     var b: SIMD4<Float> // r, g, b, seed
+    var c = SIMD4<Float>(-1, 0, 0, 0) // slot (photo scenes: the light's own, kept from frame to frame; −1 none), -, -, -
 }
 
 private enum RendererError: Error { case missingFunction(String) }
@@ -64,6 +65,7 @@ final class RainRenderer {
     private let queue: MTLCommandQueue
     private let scenePipeline: MTLRenderPipelineState
     private let bokehPipeline: MTLRenderPipelineState
+    private let treeCoverPipeline: MTLComputePipelineState
     private let shapePipeline: MTLRenderPipelineState
     private let facadePipeline: MTLRenderPipelineState
     private let dropPipeline: MTLRenderPipelineState
@@ -80,6 +82,13 @@ final class RainRenderer {
     private let scaler: MPSImageBilinearScale
     private let dropBuffers: [MTLBuffer]
     private let bokehBuffers: [MTLBuffer]
+    /// Photo scenes with trees: how far each light's slot is hidden behind them, last frame and
+    /// this one (treeCoverKernel steps them, and reads them back the next frame), so a light
+    /// fades out and in over a few frames as a branch crosses it; and by light, for drawing.
+    private let treeCover: [MTLBuffer]
+    private let treeHidden: [MTLBuffer]
+    private var treeCoverIndex = 0
+    static let lightSlots = 16384
     private let shapeBuffers: [MTLBuffer]
     private let simulation: DropSimulation
     private let world: SceneWorld
@@ -188,6 +197,7 @@ final class RainRenderer {
         guard let library = Self.shaderLibrary(device: device, bundle: bundle) else { return nil }
 
         let sceneP, bokehP, shapeP, facadeP, drop, fog, composite, paneP: MTLRenderPipelineState
+        let coverP: MTLComputePipelineState
         do {
             sceneP = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, additive: false)
             bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, additive: true)
@@ -197,6 +207,8 @@ final class RainRenderer {
             fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, additive: false)
             composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, additive: false)
             paneP = try Self.pipeline(device, library, "fullscreenVertex", "paneFragment", .rgba16Float, additive: false)
+            guard let k = library.makeFunction(name: "treeCoverKernel") else { throw RendererError.missingFunction("treeCoverKernel") }
+            coverP = try device.makeComputePipelineState(function: k)
         } catch {
             NSLog("RainGlass: pipeline error: \(error)")
             return nil
@@ -243,6 +255,7 @@ final class RainRenderer {
         self.queue = queue
         self.scenePipeline = sceneP
         self.bokehPipeline = bokehP
+        self.treeCoverPipeline = coverP
         self.shapePipeline = shapeP
         self.facadePipeline = facadeP
         self.dropPipeline = drop
@@ -260,6 +273,21 @@ final class RainRenderer {
         self.scaler = MPSImageBilinearScale(device: device)
         self.dropBuffers = dbs
         self.bokehBuffers = bbs
+        var covers: [MTLBuffer] = []
+        for _ in 0..<2 {
+            guard let b = device.makeBuffer(length: MemoryLayout<Float>.stride * Self.lightSlots, options: .storageModeShared)
+            else { return nil }
+            memset(b.contents(), 0, b.length)
+            covers.append(b)
+        }
+        self.treeCover = covers
+        var hiddens: [MTLBuffer] = []
+        for _ in 0..<Self.framesInFlight {
+            guard let b = device.makeBuffer(length: MemoryLayout<Float>.stride * Self.maxLights, options: .storageModePrivate)
+            else { return nil }
+            hiddens.append(b)
+        }
+        self.treeHidden = hiddens
         self.shapeBuffers = sbs
         // drops are each display's own; identical drops on two screens would look fake
         self.simulation = DropSimulation(seed: UInt64.random(in: 1...UInt64.max),
@@ -385,6 +413,26 @@ final class RainRenderer {
         // seen at a slant, drops on a raked windscreen look squashed top to bottom
         u.h.w = scene == .traffic ? 1 - 0.55 * Self.windscreenIncline : 1
 
+        // 0a. Photo scenes with trees: how far each light is hidden behind them, fading over a few frames
+        let hidden = treeHidden[bufferIndex]
+        if lightCount > 0 && u.o.w > 0.5, let enc = cb.makeComputeCommandEncoder() {
+            var count = UInt32(lightCount)
+            enc.setComputePipelineState(treeCoverPipeline)
+            enc.setBuffer(bokehBuffer, offset: 0, index: 0)
+            enc.setBytes(&u, length: uSize, index: 1)
+            enc.setBuffer(treeCover[treeCoverIndex], offset: 0, index: 2)
+            enc.setBuffer(treeCover[1 - treeCoverIndex], offset: 0, index: 3)
+            enc.setBuffer(hidden, offset: 0, index: 4)
+            enc.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 5)
+            enc.setTexture(photo, index: 0)
+            enc.setSamplerState(sampler, index: 0)
+            let w = treeCoverPipeline.threadExecutionWidth
+            enc.dispatchThreadgroups(MTLSize(width: (lightCount + w - 1) / w, height: 1, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: w, height: 1, depth: 1))
+            enc.endEncoding()
+            treeCoverIndex = 1 - treeCoverIndex
+        }
+
         // 0b. Neon tubes, panels and water streaks, then their three blurs
         var shapeLayers: [MTLTexture] = [blank, blank, blank]
         if shapeCount > 0, let shapesTex, let shapesSharp, let shapesQuarter, let shapesSoft,
@@ -430,6 +478,7 @@ final class RainRenderer {
                 enc.setRenderPipelineState(bokehPipeline)
                 enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
                 enc.setVertexBytes(&u, length: uSize, index: 1)
+                enc.setVertexBuffer(hidden, offset: 0, index: 2)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
             }
             enc.endEncoding()

@@ -31,7 +31,7 @@ struct Uniforms {
 
 bool isTraffic(float kind) { return kind > 5.5 && kind < 6.5; }
 struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
-struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
+struct BokehInstance { float4 a; float4 b; float4 c; }; // a: x, y, radius, intensity | b: rgb, seed | c: slot (−1 none), -, -, -
 struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
 
 constant float2 kQuad[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
@@ -481,14 +481,62 @@ struct BokehVOut {
     float2 catDir;
     float seed;
     float2 g;        // glass position
+    float2 centre;   // the disc's centre, glass position
+    float hidden;    // photo scenes: how far the trees hide the light (0…1)
     float clip;      // Traffic: 1 street light (hidden behind the mirror), 2 mirror light (only in its glass)
     float aspect;
 };
 
+// Photo scenes: every light is in the city, behind the trees, which hide it where they sway to.
+// The rays from a light to the lens pass the tree through a patch only the size of the aperture
+// around its line of sight, and the disc is that patch magnified: about 1/16 of it, with the focus
+// on the glass (~0.5 m) and the tree ~8 m away. So a branch hides a disc whole or not at all. An
+// edge crossing the patch cuts the disc with a straight line that sweeps across it in a frame or
+// two; that patch is half a pixel of the matte, whose edges are soft over a few, so it cannot be
+// drawn faithfully: the disc fades instead, long enough to read as a fade (kTreeFade). Judged at the
+// disc's centre on the trees' sharp matte (the photo's alpha, tools/plovdiv/trees.py), not their
+// lens-blurred layer, with a narrow threshold.
+constant float kTreeFade = 0.12;                        // seconds
+constant int kLightSlots = 16384;                       // RainRenderer.lightSlots
+
+float treeCoverAt(float2 centre, float aspect, texture2d<float> photo, sampler s, constant Uniforms& U) {
+    float2 uv = float2(centre.x / aspect, centre.y);
+    float2 uvS = (uv - 0.5) / U.k.w + 0.5 + U.f.xy;
+    float tree = photo.sample(s, unswayed(photoUV(uvS, aspect, U.c.x), U.c.x, U), level(0)).a;
+    return smoothstep(0.42, 0.58, tree);
+}
+
+// Before the lights are drawn: each moves towards the trees' verdict at kTreeFade's pace, from where
+// its slot was last frame (a light without one takes the verdict as it is).
+kernel void treeCoverKernel(uint i [[thread_position_in_grid]],
+                            const device BokehInstance* inst [[buffer(0)]],
+                            constant Uniforms& U [[buffer(1)]],
+                            const device float* coverBefore [[buffer(2)]],   // last frame's, by slot
+                            device float* coverNow [[buffer(3)]],            // this frame's, by slot
+                            device float* hidden [[buffer(4)]],              // this frame's, by light
+                            constant uint& count [[buffer(5)]],
+                            texture2d<float> photo [[texture(0)]],
+                            sampler s [[sampler(0)]]) {
+    if (i >= count) return;
+    BokehInstance b = inst[i];
+    float aspect = U.a.x;
+    float target = treeCoverAt(b.a.xy + U.f.zw, aspect, photo, s, U);   // parallax: lights
+    int slot = int(b.c.x);
+    float h = target;
+    if (slot >= 0 && slot < kLightSlots) {
+        float step = U.a.z / kTreeFade;
+        float was = coverBefore[slot];
+        h = was + clamp(target - was, -step, step);
+        coverNow[slot] = h;
+    }
+    hidden[i] = h;
+}
+
 vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
                              uint iid [[instance_id]],
                              const device BokehInstance* inst [[buffer(0)]],
-                             constant Uniforms& U [[buffer(1)]]) {
+                             constant Uniforms& U [[buffer(1)]],
+                             const device float* hidden [[buffer(2)]]) {         // photo scenes: treeCoverKernel
     BokehInstance b = inst[iid];
     float aspect = U.a.x;
     float2 corner = kQuad[vid] * 1.15;
@@ -503,6 +551,8 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     o.seed = b.b.w;
     o.catDir = (b.a.xy - float2(aspect * 0.5, 0.5)) / float2(aspect * 0.5, 0.5);
     o.g = g;
+    o.centre = g - corner * b.a.z;
+    o.hidden = U.o.w > 0.5 ? hidden[iid] : 0.0;
     o.clip = traffic ? (inMirror ? 2.0 : 1.0) : 0.0;
     o.aspect = aspect;
     return o;
@@ -546,14 +596,7 @@ fragment float4 bokehFragment(BokehVOut in [[stage_in]],
         col[c] = body * (0.72 + rim) * rings * dust;
     }
     col *= in.color * in.intensity;
-    // photo scenes: every light is in the city, behind the trees, which hide it where they sway to.
-    // A branch cuts its own silhouette out of the disc, as in the out-of-focus photo: the trees'
-    // sharp matte (the photo's alpha, tools/plovdiv/trees.py), not their lens-blurred layer.
-    if (U.o.w > 0.5) {
-        float2 uv = float2(in.g.x / in.aspect, in.g.y);
-        float2 uvS = (uv - 0.5) / U.k.w + 0.5 + U.f.xy;
-        col *= 1.0 - photo.sample(s, unswayed(photoUV(uvS, in.aspect, U.c.x), U.c.x, U)).a;
-    }
+    col *= 1.0 - in.hidden;                                // photo scenes: the trees (bokehVertex)
     return float4(col, 1.0);
 }
 

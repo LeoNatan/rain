@@ -90,7 +90,7 @@ final class CityViewController: UIViewController {
             guard displayLink == nil else { return }
             lastTimestamp = 0
             let link = CADisplayLink(target: self, selector: #selector(step(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: economy ? 30 : 60)
+            link.preferredFrameRateRange = frameRateRange
             link.add(to: .main, forMode: .common)
             displayLink = link
         } else {
@@ -98,6 +98,14 @@ final class CityViewController: UIViewController {
             displayLink = nil
             if !onScreen { renderer = nil }
         }
+    }
+
+    /// The display's own rate (120 Hz on ProMotion; an iPhone needs CADisableMinimumFrameDurationOnPhone
+    /// in Info.plist to go past 60), or 30 when saving energy.
+    private var maximumFrameRate: Float { Float(view.window?.screen.maximumFramesPerSecond ?? 60) }
+    private var frameRateRange: CAFrameRateRange {
+        economy ? CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+                : CAFrameRateRange(minimum: 30, maximum: maximumFrameRate, preferred: maximumFrameRate)
     }
 
     private func makeRenderer() {
@@ -136,7 +144,7 @@ final class CityViewController: UIViewController {
                 economy = saving
                 dynamicScale = 1
                 scaleCooldown = 4
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: economy ? 30 : 60)
+                link.preferredFrameRateRange = frameRateRange
                 updateDrawableSize()         // the renderer rebuilds its textures for the new size
             } else {
                 adjustResolution()
@@ -161,7 +169,7 @@ final class CityViewController: UIViewController {
         if scaleCooldown > 0 { scaleCooldown -= 1; return }          // let a new size settle first
         let gpu = renderer.gpuFrameTime
         guard gpu > 0 else { return }
-        let budget = (economy ? 2.0 : 1.0) / 60.0
+        let budget = 1.0 / Double(economy ? 30 : maximumFrameRate)
         var next = dynamicScale
         if gpu > budget * 1.05 {
             next = max(0.5, dynamicScale - 0.1)

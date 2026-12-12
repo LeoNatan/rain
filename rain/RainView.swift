@@ -60,6 +60,12 @@ final class RainView: ScreenSaverView {
     private let metalLayer = CAMetalLayer()
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
+    /// Frames are drawn in step with the display (its own rate: 120 Hz on ProMotion), not on the
+    /// host's 60 Hz `animateOneFrame` timer, which only keeps the books and says the host is
+    /// still showing us (`hostFrameAt`): without it the frames stop too.
+    private var displayLink: CADisplayLink?
+    private var drawnFrames: UInt64 = 0
+    private var hostFrameAt: CFTimeInterval = -1_000
     private var halted = false
     private var optionNotificationTokens: [Int32] = []
     private var startedAt: CFTimeInterval = -1_000
@@ -204,6 +210,19 @@ final class RainView: ScreenSaverView {
         RainOptions.refresh()
         ensureRenderer()
         Self.updateSound()
+        if displayLink == nil {
+            let link = displayLink(target: self, selector: #selector(drawFrame(_:)))
+            link.preferredFrameRateRange = frameRateRange
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+    }
+
+    /// The display's own rate, or 30 when saving energy.
+    private var maximumFrameRate: Float { Float(window?.screen?.maximumFramesPerSecond ?? 60) }
+    private var frameRateRange: CAFrameRateRange {
+        economy ? CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+                : CAFrameRateRange(minimum: 30, maximum: maximumFrameRate, preferred: maximumFrameRate)
     }
 
     override func stopAnimation() {
@@ -220,6 +239,7 @@ final class RainView: ScreenSaverView {
                 economy = saving
                 dynamicScale = 1
                 scaleCooldown = 4
+                displayLink?.preferredFrameRateRange = frameRateRange
                 updateDrawableSize()         // the renderer rebuilds its textures for the new size
             } else {
                 adjustResolution()
@@ -231,12 +251,17 @@ final class RainView: ScreenSaverView {
             if !Self.soundPlaying && frameCount % 30 == 1 { Self.updateSound() }
         }
         if frameCount % 300 == 1 {
-            rainLog.info("view \(self.logID, privacy: .public): frame \(self.frameCount, privacy: .public), visible \(self.window?.occlusionState.contains(.visible) ?? false, privacy: .public), window \(self.window?.windowNumber ?? -1, privacy: .public)")
+            rainLog.info("view \(self.logID, privacy: .public): frame \(self.frameCount, privacy: .public), drawn \(self.drawnFrames, privacy: .public), visible \(self.window?.occlusionState.contains(.visible) ?? false, privacy: .public), window \(self.window?.windowNumber ?? -1, privacy: .public)")
         }
-        if economy && frameCount % 2 == 1 { return }   // every other frame: 30 fps
+        hostFrameAt = CACurrentMediaTime()
+    }
+
+    @objc private func drawFrame(_ link: CADisplayLink) {
+        guard !halted, CACurrentMediaTime() - hostFrameAt < 0.5 else { return }
         ensureRenderer()
         guard let renderer else { return }
-        let now = CACurrentMediaTime()
+        drawnFrames &+= 1
+        let now = link.timestamp
         let dt = lastTimestamp == 0 ? 1.0 / 60.0 : now - lastTimestamp
         lastTimestamp = now
         // the headroom follows the display's brightness (and which display we are on)
@@ -253,7 +278,7 @@ final class RainView: ScreenSaverView {
         if scaleCooldown > 0 { scaleCooldown -= 1; return }          // let a new size settle first
         let gpu = renderer.gpuFrameTime
         guard gpu > 0 else { return }
-        let budget = (economy ? 2.0 : 1.0) / 60.0
+        let budget = 1.0 / Double(economy ? 30 : maximumFrameRate)
         var next = dynamicScale
         if gpu > budget * 1.05 {
             next = max(0.5, dynamicScale - 0.1)
@@ -265,6 +290,7 @@ final class RainView: ScreenSaverView {
             roomyChecks = 0
         }
         if abs(next - dynamicScale) > 0.001 {
+            rainLog.info("view \(self.logID, privacy: .public): resolution \(Int((next * 100).rounded()), privacy: .public) % (GPU \(String(format: "%.1f", gpu * 1000), privacy: .public) ms a frame, \(String(format: "%.1f", budget * 1000), privacy: .public) ms allowed)")
             dynamicScale = next
             scaleCooldown = 4
             updateDrawableSize()
@@ -304,6 +330,8 @@ final class RainView: ScreenSaverView {
     /// Stops drawing and releases GPU resources; the view can be restarted later.
     private func shutDown() {
         halted = true
+        displayLink?.invalidate()
+        displayLink = nil
         renderer = nil
         runSeed = nil
         Self.updateSound()

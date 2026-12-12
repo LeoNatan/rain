@@ -113,7 +113,7 @@ extension BokehField: SceneWorld {
 /// Collects one frame's lights and shapes, culling what is off screen
 /// (and, with the neon clock on, keeping its corner free of street lights).
 final class SceneEmitter {
-    static let maxLights = 2048            // San Francisco draws ~1500 (its lamps, then traffic)
+    static let maxLights = 4096            // San Francisco draws ~1500 lamps, then its traffic
     static let maxShapes = 8192
 
     private(set) var lights: [GPUBokeh] = []
@@ -131,11 +131,14 @@ final class SceneEmitter {
         shapes.removeAll(keepingCapacity: true)
     }
 
-    func light(_ x: Float, _ y: Float, _ r: Float, _ intensity: Float, _ color: SIMD3<Float>, _ seed: Float) {
+    /// `slot`: the light's own, the same from frame to frame (below `RainRenderer.lightSlots`), so
+    /// the renderer can carry what happens to it over (a photo scene's trees fading it); −1 none.
+    func light(_ x: Float, _ y: Float, _ r: Float, _ intensity: Float, _ color: SIMD3<Float>, _ seed: Float, slot: Int = -1) {
         guard intensity > 0.004, r > 0.001, lights.count < Self.maxLights else { return }
         guard x > -r, x < aspect + r, y > -r, y < 1 + r else { return }
         if keepClockCornerClear && x > aspect - 0.62 && y < 0.33 { return }
-        lights.append(GPUBokeh(a: SIMD4(x, y, r, intensity), b: SIMD4(color.x, color.y, color.z, seed)))
+        lights.append(GPUBokeh(a: SIMD4(x, y, r, intensity), b: SIMD4(color.x, color.y, color.z, seed),
+                               c: SIMD4(Float(slot), 0, 0, 0)))
     }
 
     func shape(_ s: GPUShape) {

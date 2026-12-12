@@ -11,7 +11,7 @@ import simd
 extension PhotoSceneData {
     static let goldenGate = PhotoSceneData(
         photoAspect: 1.51015,
-        discRadius: 0.00947,
+        discRadius: 0.01210,
         lights: GoldenGateData.lights,
         flickers: GoldenGateData.flickers,
         roads: GoldenGateData.roads,
